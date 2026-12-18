@@ -1,0 +1,88 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\User;
+use Illuminate\Validation\ValidationException;
+use PHPOpenSourceSaver\JWTAuth\Facades\JWTAuth;
+
+class AuthService
+{
+    public function register(array $data): array
+    {
+        $user = User::create([
+            'name' => $data['name'],
+            'email' => $data['email'],
+            'password' => $data['password'],
+        ]);
+
+        $user->assignRole('user');
+
+        $token = JWTAuth::fromUser($user);
+
+        return $this->tokenPayload($token, $user);
+    }
+
+    public function login(string $email, string $password): array
+    {
+        $token = auth('api')->attempt([
+            'email' => $email,
+            'password' => $password,
+        ]);
+
+        if (! $token) {
+            throw ValidationException::withMessages([
+                'email' => ['Credenciais inválidas.'],
+            ]);
+        }
+
+        /** @var User $user */
+        $user = auth('api')->user();
+
+        return $this->tokenPayload($token, $user);
+    }
+
+    public function refresh(): array
+    {
+        $token = auth('api')->refresh();
+
+        /** @var User $user */
+        $user = auth('api')->user();
+
+        return $this->tokenPayload($token, $user);
+    }
+
+    public function logout(): void
+    {
+        auth('api')->logout();
+    }
+
+    public function me(): array
+    {
+        /** @var User $user */
+        $user = auth('api')->user();
+
+        return [
+            'id' => $user->id,
+            'name' => $user->name,
+            'email' => $user->email,
+            'roles' => $user->getRoleNames()->values()->all(),
+            'permissions' => $user->getAllPermissions()->pluck('name')->values()->all(),
+        ];
+    }
+
+    private function tokenPayload(string $token, User $user): array
+    {
+        return [
+            'access_token' => $token,
+            'token_type' => 'bearer',
+            'expires_in' => auth('api')->factory()->getTTL() * 60,
+            'user' => [
+                'id' => $user->id,
+                'name' => $user->name,
+                'email' => $user->email,
+                'roles' => $user->getRoleNames()->values()->all(),
+            ],
+        ];
+    }
+}
