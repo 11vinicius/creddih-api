@@ -2,6 +2,10 @@
 
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\ClienteController;
+use App\Http\Controllers\Api\EmprestimoController;
+use App\Http\Controllers\Api\EmprestimoParcelaController;
+
+
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('auth')->group(function () {
@@ -28,5 +32,8 @@ Route::prefix('auth')->group(function () {
 Route::middleware('auth:api')->group(function () {
 
     Route::apiResource('clientes', ClienteController::class);
+
+    Route::apiResource('emprestimos', EmprestimoController::class);
+    Route::apiResource('parcelas', \EmprestimoParcelaController::class);
 
 });

@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Cliente extends Model
@@ -69,4 +70,9 @@ class Cliente extends Model
         'renda_mensal' => 'decimal:2',
         'renda_extra' => 'decimal:2',
     ];
+
+    public function emprestimos(): HasMany
+    {
+        return $this->hasMany(Emprestimo::class, 'cliente_id');
+    }
 }
