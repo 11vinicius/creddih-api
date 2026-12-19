@@ -12,7 +12,10 @@ class ClienteController extends Controller
 {
     public function index(Request $request)
     {
+        $userId = auth('api')->id();
+
         $clientes = Cliente::query()
+            ->where('user_id', $userId)
             ->when($request->busca, function ($query, $busca) {
                 $query->where(function ($q) use ($busca) {
                     $q->where('nome_completo', 'like', "%{$busca}%")
@@ -32,6 +35,7 @@ class ClienteController extends Controller
     public function store(Request $request)
     {
         $dados = $this->validar($request);
+        $dados['user_id'] = auth('api')->id();
 
         $dados = $this->uploadDocumentos($request, $dados);
 
@@ -45,6 +49,8 @@ class ClienteController extends Controller
 
     public function show(Cliente $cliente)
     {
+        $this->autorizarCliente($cliente);
+
         return response()->json([
             'data' => $cliente
         ]);
@@ -52,6 +58,8 @@ class ClienteController extends Controller
 
     public function update(Request $request, Cliente $cliente)
     {
+        $this->autorizarCliente($cliente);
+
         $dados = $this->validar($request, $cliente->id);
 
         $dados = $this->uploadDocumentos(
@@ -70,11 +78,20 @@ class ClienteController extends Controller
 
     public function destroy(Cliente $cliente)
     {
+        $this->autorizarCliente($cliente);
+
         $cliente->delete();
 
         return response()->json([
             'message' => 'Cliente excluído com sucesso!'
         ]);
+    }
+
+    private function autorizarCliente(Cliente $cliente): void
+    {
+        if ((int) $cliente->user_id !== (int) auth('api')->id()) {
+            abort(403, 'Acesso negado a este cliente.');
+        }
     }
 
     private function validar(Request $request, $id = null)

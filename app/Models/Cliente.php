@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class Cliente extends Model
 {
@@ -14,6 +15,7 @@ class Cliente extends Model
 
     protected $fillable = [
         // Dados pessoais
+        'user_id',
         'nome_completo',
         'email',
         'cpf',
@@ -75,4 +77,10 @@ class Cliente extends Model
     {
         return $this->hasMany(Emprestimo::class, 'cliente_id');
     }
+
+    public function usuario(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'user_id');
+    }
+
 }
