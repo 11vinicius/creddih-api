@@ -34,6 +34,6 @@ Route::middleware('auth:api')->group(function () {
     Route::apiResource('clientes', ClienteController::class);
 
     Route::apiResource('emprestimos', EmprestimoController::class);
-    Route::apiResource('parcelas', \EmprestimoParcelaController::class);
-
+    Route::patch('parcelas/{parcela}/baixar', [EmprestimoParcelaController::class, 'baixar']);
+    Route::apiResource('parcelas', EmprestimoParcelaController::class);
 });
