@@ -6,11 +6,10 @@ use App\Http\Controllers\Controller;
 use App\Models\EmprestimoParcela;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class EmprestimoParcelaController extends Controller
 {
-    // ... outros métodos (index, store, show, update, destroy) ...
-
     /**
      * Dar baixa (total ou parcial) em uma parcela.
      */
@@ -30,29 +29,77 @@ class EmprestimoParcelaController extends Controller
         // Se não informar valor_pago, quita o saldo restante automaticamente
         $valorRecebido = isset($dados['valor_pago'])
             ? (float) $dados['valor_pago']
-            : $parcela->saldo_restante;
+            : (float) $parcela->saldo_restante;
 
-        if ($valorRecebido > $parcela->saldo_restante) {
+        if ($valorRecebido > (float) $parcela->saldo_restante) {
             return response()->json([
                 'message' => 'O valor informado é maior que o saldo restante da parcela.',
                 'saldo_restante' => $parcela->saldo_restante,
             ], 422);
         }
 
-        $novoValorPago = (float) $parcela->valor_pago + $valorRecebido;
-        $novoStatus = $novoValorPago >= (float) $parcela->valor ? 'pago' : 'parcial';
+        $resultado = DB::transaction(function () use ($parcela, $dados, $valorRecebido) {
+            $parcelaAtual = EmprestimoParcela::query()
+                ->whereKey($parcela->id)
+                ->lockForUpdate()
+                ->firstOrFail();
 
-        $parcela->update([
-            'valor_pago' => $novoValorPago,
-            'data_pagamento' => $dados['data_pagamento'] ?? now()->format('Y-m-d'),
-            'status' => $novoStatus,
-        ]);
+            if ($parcelaAtual->status === 'pago') {
+                return ['ja_pago' => true];
+            }
+
+            $novoValorPago = round((float) $parcelaAtual->valor_pago + $valorRecebido, 2);
+            $parcelaQuitada = $novoValorPago >= (float) $parcelaAtual->valor;
+            $novoStatus = $parcelaQuitada ? 'pago' : 'parcial';
+
+            $parcelaAtual->update([
+                'valor_pago' => $novoValorPago,
+                'data_pagamento' => $dados['data_pagamento'] ?? now()->format('Y-m-d'),
+                'status' => $novoStatus,
+            ]);
+
+            $emprestimoQuitado = false;
+
+            if ($parcelaQuitada) {
+                $possuiParcelasPendentes = EmprestimoParcela::query()
+                    ->where('emprestimo_id', $parcelaAtual->emprestimo_id)
+                    ->where('status', '!=', 'pago')
+                    ->lockForUpdate()
+                    ->exists();
+
+                if (! $possuiParcelasPendentes) {
+                    $parcelaAtual->emprestimo()->update([
+                        'status' => 'quitado',
+                    ]);
+
+                    $emprestimoQuitado = true;
+                }
+            }
+
+            return [
+                'ja_pago' => false,
+                'parcela' => $parcelaAtual->fresh()->append('saldo_restante'),
+                'emprestimo_quitado' => $emprestimoQuitado,
+            ];
+        });
+
+        if ($resultado['ja_pago']) {
+            return response()->json([
+                'message' => 'Esta parcela já está totalmente paga.',
+            ], 422);
+        }
+
+        /** @var EmprestimoParcela $parcelaAtualizada */
+        $parcelaAtualizada = $resultado['parcela'];
 
         return response()->json([
-            'message' => $novoStatus === 'pago'
-                ? 'Parcela baixada (quitada) com sucesso.'
-                : 'Pagamento parcial registrado com sucesso.',
-            'data' => $parcela->fresh()->append('saldo_restante'),
+            'message' => $resultado['emprestimo_quitado']
+                ? 'Parcela baixada e empréstimo quitado com sucesso.'
+                : ($parcelaAtualizada->status === 'pago'
+                    ? 'Parcela baixada (quitada) com sucesso.'
+                    : 'Pagamento parcial registrado com sucesso.'),
+            'emprestimo_quitado' => $resultado['emprestimo_quitado'],
+            'data' => $parcelaAtualizada,
         ]);
     }
 }

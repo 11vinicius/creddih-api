@@ -17,7 +17,7 @@ return new class extends Migration
             $table->decimal('valor_principal', 12, 2);
             $table->decimal('taxa_juros_mensal', 6, 2)->default(0);
             $table->unsignedInteger('quantidade_parcelas');
-            $table->enum('periodicidade', ['semanal', 'quinzenal', 'mensal'])->default('mensal');
+            $table->enum('periodicidade', ['semanal', 'quinzenal', 'mensal','diaria'])->default('mensal');
             $table->enum('tipo_calculo', ['price', 'simples'])->default('price');
 
             $table->date('data_contratacao');

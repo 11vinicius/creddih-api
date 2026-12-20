@@ -38,7 +38,7 @@ class EmprestimoController extends Controller
             'valor_principal' => ['required', 'numeric', 'min:0.01'],
             'taxa_juros_mensal' => ['nullable', 'numeric', 'min:0'],
             'quantidade_parcelas' => ['required', 'integer', 'min:1', 'max:120'],
-            'periodicidade' => ['required', 'in:semanal,quinzenal,mensal'],
+            'periodicidade' => ['required', 'in:semanal,quinzenal,mensal,diaria'],
             'tipo_calculo' => ['required', 'in:price,simples'],
             'data_contratacao' => ['required', 'date'],
             'primeiro_vencimento' => ['required', 'date'],
