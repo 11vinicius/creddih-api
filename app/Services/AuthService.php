@@ -23,6 +23,37 @@ class AuthService
         return $this->tokenPayload($token, $user);
     }
 
+    public function meCompleto(): array
+    {
+        $user = auth('api')->user();
+
+        $user->load([
+            'perfilGerente',
+            'owner:id,name,email',
+            'gerentes' => function ($query) {
+                $query->with('perfilGerente')->latest();
+            },
+            'clientes',
+        ]);
+
+        return [
+            'id' => $user->id,
+            'name' => $user->name,
+            'email' => $user->email,
+            'owner_id' => $user->owner_id,
+            'ativo' => (bool) $user->ativo,
+            'email_verified_at' => $user->email_verified_at,
+            'created_at' => $user->created_at,
+            'updated_at' => $user->updated_at,
+            'roles' => $user->getRoleNames()->values()->all(),
+            'permissions' => $user->getAllPermissions()->pluck('name')->values()->all(),
+            'perfil_gerente' => $user->perfilGerente,
+            'owner' => $user->owner,
+            'gerentes' => $user->owner_id === null ? $user->gerentes : [],
+            'clientes' => $user->clientes,
+        ];
+    }
+
     public function login(string $email, string $password): array
     {
         $token = auth('api')->attempt([

@@ -22,6 +22,11 @@ class AuthController extends Controller
         return response()->json($this->authService->register($data), 201);
     }
 
+    public function meCompleto(): JsonResponse
+    {
+        return response()->json($this->authService->meCompleto());
+    }
+
     public function login(Request $request): JsonResponse
     {
         $credentials = $request->validate([
