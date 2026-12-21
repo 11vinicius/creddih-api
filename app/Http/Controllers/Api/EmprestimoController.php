@@ -7,6 +7,7 @@ use App\Models\Emprestimo;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 
 class EmprestimoController extends Controller
 {
@@ -38,14 +39,26 @@ class EmprestimoController extends Controller
             'valor_principal' => ['required', 'numeric', 'min:0.01'],
             'taxa_juros_mensal' => ['nullable', 'numeric', 'min:0'],
             'quantidade_parcelas' => ['required', 'integer', 'min:1', 'max:120'],
-            'periodicidade' => ['required', 'in:semanal,quinzenal,mensal,diaria'],
-            'tipo_calculo' => ['required', 'in:price,simples'],
+            'periodicidade' => ['required', Rule::in(['semanal', 'quinzenal', 'mensal', 'diario'])],
+            'tipo_cobranca_diaria' => [
+                'nullable',
+                'required_if:periodicidade,diario',
+                Rule::in(['seg_sex', 'seg_sab', 'todos', 'personalizado']),
+            ],
+            'dias_cobranca' => [
+                'nullable',
+                'required_if:tipo_cobranca_diaria,personalizado',
+                'array',
+                'min:1',
+            ],
+            'dias_cobranca.*' => ['integer', 'between:1,7'],
+            'tipo_calculo' => ['required', Rule::in(['price', 'simples'])],
             'data_contratacao' => ['required', 'date'],
             'primeiro_vencimento' => ['required', 'date'],
             'taxa_abertura' => ['nullable', 'numeric', 'min:0'],
             'valor_parcela' => ['required', 'numeric', 'min:0.01'],
             'valor_total' => ['required', 'numeric', 'min:0.01'],
-            'status' => ['required', 'in:ativo,pendente,quitado,inadimplente'],
+            'status' => ['required', Rule::in(['ativo', 'pendente', 'quitado', 'inadimplente'])],
             'observacoes' => ['nullable', 'string'],
 
             'parcelas' => ['required', 'array', 'min:1'],
@@ -54,13 +67,26 @@ class EmprestimoController extends Controller
             'parcelas.*.valor' => ['required', 'numeric', 'min:0.01'],
         ]);
 
-        $emprestimo = DB::transaction(function () use ($validated) {
+        $isDiario = $validated['periodicidade'] === 'diario';
+        $tipoCobrancaDiaria = $isDiario ? $validated['tipo_cobranca_diaria'] : null;
+        $diasCobranca = match (true) {
+            ! $isDiario => null,
+            $tipoCobrancaDiaria === 'seg_sex' => [1, 2, 3, 4, 5],
+            $tipoCobrancaDiaria === 'seg_sab' => [1, 2, 3, 4, 5, 6],
+            $tipoCobrancaDiaria === 'todos' => [1, 2, 3, 4, 5, 6, 7],
+            $tipoCobrancaDiaria === 'personalizado' => array_values(array_unique($validated['dias_cobranca'] ?? [])),
+            default => null,
+        };
+
+        $emprestimo = DB::transaction(function () use ($validated, $tipoCobrancaDiaria, $diasCobranca) {
             $emprestimo = Emprestimo::create([
                 'cliente_id' => $validated['cliente_id'],
                 'valor_principal' => $validated['valor_principal'],
                 'taxa_juros_mensal' => $validated['taxa_juros_mensal'] ?? 0,
                 'quantidade_parcelas' => $validated['quantidade_parcelas'],
                 'periodicidade' => $validated['periodicidade'],
+                'tipo_cobranca_diaria' => $tipoCobrancaDiaria,
+                'dias_cobranca' => $diasCobranca,
                 'tipo_calculo' => $validated['tipo_calculo'],
                 'data_contratacao' => $validated['data_contratacao'],
                 'primeiro_vencimento' => $validated['primeiro_vencimento'],
@@ -110,7 +136,7 @@ class EmprestimoController extends Controller
         $emprestimo = Emprestimo::findOrFail($id);
 
         $validated = $request->validate([
-            'status' => ['sometimes', 'in:ativo,pendente,quitado,inadimplente'],
+            'status' => ['sometimes', Rule::in(['ativo', 'pendente', 'quitado', 'inadimplente'])],
             'observacoes' => ['nullable', 'string'],
         ]);
 
