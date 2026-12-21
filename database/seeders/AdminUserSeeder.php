@@ -16,12 +16,17 @@ class AdminUserSeeder extends Seeder
 
         $guard = 'api';
 
-        $role = Role::findOrCreate('admin', $guard);
+        $adminRole = Role::findOrCreate('admin', $guard);
+        $managerRole = Role::findOrCreate('manager', $guard);
+        Role::findOrCreate('user', $guard);
 
         foreach (['users.view', 'reports.view'] as $permissionName) {
             $permission = Permission::findOrCreate($permissionName, $guard);
-            $role->givePermissionTo($permission);
+            $adminRole->givePermissionTo($permission);
         }
+
+        // Opcional: permissões iniciais para gerente (ajuste conforme suas policies/middlewares)
+        $managerRole->syncPermissions([]);
 
         $email = env('ADMIN_EMAIL', 'admin@exemplo.com');
 
@@ -34,6 +39,8 @@ class AdminUserSeeder extends Seeder
             ]
         );
 
-        $admin->syncRoles([$role]);
+        $admin->syncRoles([$adminRole]);
+
+        app()[PermissionRegistrar::class]->forgetCachedPermissions();
     }
 }

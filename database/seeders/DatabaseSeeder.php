@@ -12,8 +12,8 @@ class DatabaseSeeder extends Seeder
             // UserSeeder::class,
             AdminUserSeeder::class,
             ClienteSeeder::class,
-            EmprestimoSeeder::class,
-            EmprestimoParcelaSeeder::class,
+            // EmprestimoSeeder::class,
+            // EmprestimoParcelaSeeder::class,
         ]);
     }
 }
