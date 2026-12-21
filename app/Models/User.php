@@ -3,11 +3,13 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use PHPOpenSourceSaver\JWTAuth\Contracts\JWTSubject;
 use Spatie\Permission\Traits\HasRoles;
-use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class User extends Authenticatable implements JWTSubject
 {
@@ -19,6 +21,8 @@ class User extends Authenticatable implements JWTSubject
         'name',
         'email',
         'password',
+        'owner_id',
+        'ativo',
     ];
 
     protected $hidden = [
@@ -31,6 +35,7 @@ class User extends Authenticatable implements JWTSubject
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
+            'ativo' => 'boolean',
         ];
     }
 
@@ -49,5 +54,20 @@ class User extends Authenticatable implements JWTSubject
     public function clientes(): HasMany
     {
         return $this->hasMany(Cliente::class, 'user_id');
+    }
+
+    public function perfilGerente(): HasOne
+    {
+        return $this->hasOne(GerentePerfil::class, 'user_id');
+    }
+
+    public function owner(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'owner_id');
+    }
+
+    public function gerentes(): HasMany
+    {
+        return $this->hasMany(self::class, 'owner_id');
     }
 }

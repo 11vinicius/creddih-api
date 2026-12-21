@@ -5,6 +5,8 @@ use App\Http\Controllers\Api\ClienteController;
 use App\Http\Controllers\Api\EmprestimoController;
 use App\Http\Controllers\Api\EmprestimoParcelaController;
 use App\Http\Controllers\Api\DashboardController;
+use App\Http\Controllers\Api\GerenteController;
+
 
 use Illuminate\Support\Facades\Route;
 
@@ -37,4 +39,5 @@ Route::middleware('auth:api')->group(function () {
     Route::patch('parcelas/{parcela}/baixar', [EmprestimoParcelaController::class, 'baixar']);
     Route::apiResource('parcelas', EmprestimoParcelaController::class);
     Route::get('/dashboard', [DashboardController::class, 'index']);
+    Route::apiResource('gerentes', GerenteController::class);
 });
