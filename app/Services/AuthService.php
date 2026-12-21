@@ -23,10 +23,57 @@ class AuthService
         return $this->tokenPayload($token, $user);
     }
 
+    public function updateProfile(User $user, array $data): array
+    {
+        $payload = [];
+
+        if (array_key_exists('name', $data)) {
+            $payload['name'] = $data['name'];
+        }
+
+        if (array_key_exists('email', $data)) {
+            $payload['email'] = $data['email'];
+        }
+
+        if (array_key_exists('cpf', $data)) {
+            $payload['cpf'] = $data['cpf'] ? preg_replace('/\D/', '', $data['cpf']) : null;
+        }
+
+        if (array_key_exists('chave_pix', $data)) {
+            $payload['chave_pix'] = $data['chave_pix'];
+        }
+
+        if (! empty($data['password'])) {
+            $payload['password'] = $data['password']; // Model User já tem cast 'hashed'
+        }
+
+        if ($payload !== []) {
+            $user->update($payload);
+        }
+
+        // Se for gerente e tiver perfil_gerente, sincroniza documento/chave_pix caso existam lá
+        if ($user->perfilGerente) {
+            $perfilPayload = [];
+            if (array_key_exists('cpf', $data)) {
+                $perfilPayload['documento'] = $payload['cpf'];
+            }
+            if (array_key_exists('chave_pix', $data)) {
+                $perfilPayload['chave_pix'] = $payload['chave_pix'];
+            }
+            if ($perfilPayload !== []) {
+                $user->perfilGerente->update($perfilPayload);
+            }
+        }
+
+        return $this->meCompleto();
+    }   
+
     public function meCompleto(): array
     {
+        /** @var User $user */
         $user = auth('api')->user();
 
+        $user->refresh();
         $user->load([
             'perfilGerente',
             'owner:id,name,email',
@@ -36,20 +83,27 @@ class AuthService
             'clientes',
         ]);
 
+        $roles = $user->getRoleNames()->values()->all();
+        $permissions = $user->getAllPermissions()->pluck('name')->values()->all();
+        $isAdmin = in_array('admin', $roles, true);
+
         return [
             'id' => $user->id,
             'name' => $user->name,
             'email' => $user->email,
+            'cpf' => $user->cpf,
+            'chave_pix' => $user->chave_pix,
             'owner_id' => $user->owner_id,
             'ativo' => (bool) $user->ativo,
             'email_verified_at' => $user->email_verified_at,
             'created_at' => $user->created_at,
             'updated_at' => $user->updated_at,
-            'roles' => $user->getRoleNames()->values()->all(),
-            'permissions' => $user->getAllPermissions()->pluck('name')->values()->all(),
+            'roles' => $roles,
+            'permissions' => $permissions,
+            'is_admin' => $isAdmin,
             'perfil_gerente' => $user->perfilGerente,
             'owner' => $user->owner,
-            'gerentes' => $user->owner_id === null ? $user->gerentes : [],
+            'gerentes' => ($isAdmin && $user->owner_id === null) ? $user->gerentes : [],
             'clientes' => $user->clientes,
         ];
     }

@@ -24,6 +24,7 @@ Route::prefix('auth')->group(function () {
         Route::post('refresh', [AuthController::class, 'refresh']);
         Route::post('logout', [AuthController::class, 'logout']);
         Route::get('me/completo', [AuthController::class, 'meCompleto']);
+        Route::patch('me', [AuthController::class, 'updateMe']);
 
     });
 });

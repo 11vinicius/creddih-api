@@ -55,4 +55,20 @@ class AuthController extends Controller
 
         return response()->json(['message' => 'Sessão encerrada.']);
     }
+
+
+    public function updateMe(Request $request): JsonResponse
+    {
+        $user = auth('api')->user();
+
+        $data = $request->validate([
+            'name' => ['sometimes', 'string', 'max:255'],
+            'email' => ['sometimes', 'email', 'max:255', 'unique:users,email,' . $user->id],
+            'cpf' => ['nullable', 'string', 'max:20'],
+            'chave_pix' => ['nullable', 'string', 'max:255'],
+            'password' => ['nullable', 'string', 'min:8'],
+        ]);
+
+        return response()->json($this->authService->updateProfile($user, $data));
+    }
 }
