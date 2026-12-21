@@ -13,6 +13,9 @@ class AuthService
         $user = User::create([
             'name' => $data['name'],
             'email' => $data['email'],
+            'whatsapp' => isset($data['whatsapp']) && $data['whatsapp'] !== null
+                ? preg_replace('/\D/', '', $data['whatsapp'])
+                : null,
             'password' => $data['password'],
         ]);
 
@@ -39,6 +42,10 @@ class AuthService
             $payload['cpf'] = $data['cpf'] ? preg_replace('/\D/', '', $data['cpf']) : null;
         }
 
+        if (array_key_exists('whatsapp', $data)) {
+            $payload['whatsapp'] = $data['whatsapp'] ? preg_replace('/\D/', '', $data['whatsapp']) : null;
+        }
+
         if (array_key_exists('chave_pix', $data)) {
             $payload['chave_pix'] = $data['chave_pix'];
         }
@@ -51,11 +58,14 @@ class AuthService
             $user->update($payload);
         }
 
-        // Se for gerente e tiver perfil_gerente, sincroniza documento/chave_pix caso existam lá
+        // Se for gerente e tiver perfil_gerente, sincroniza documento/telefone/chave_pix caso existam lá
         if ($user->perfilGerente) {
             $perfilPayload = [];
             if (array_key_exists('cpf', $data)) {
                 $perfilPayload['documento'] = $payload['cpf'];
+            }
+            if (array_key_exists('whatsapp', $data)) {
+                $perfilPayload['telefone'] = $payload['whatsapp'];
             }
             if (array_key_exists('chave_pix', $data)) {
                 $perfilPayload['chave_pix'] = $payload['chave_pix'];
@@ -66,7 +76,7 @@ class AuthService
         }
 
         return $this->meCompleto();
-    }   
+    }
 
     public function meCompleto(): array
     {
@@ -92,6 +102,7 @@ class AuthService
             'name' => $user->name,
             'email' => $user->email,
             'cpf' => $user->cpf,
+            'whatsapp' => $user->whatsapp,
             'chave_pix' => $user->chave_pix,
             'owner_id' => $user->owner_id,
             'ativo' => (bool) $user->ativo,
@@ -151,6 +162,7 @@ class AuthService
             'id' => $user->id,
             'name' => $user->name,
             'email' => $user->email,
+            'whatsapp' => $user->whatsapp,
             'roles' => $user->getRoleNames()->values()->all(),
             'permissions' => $user->getAllPermissions()->pluck('name')->values()->all(),
         ];
@@ -166,6 +178,7 @@ class AuthService
                 'id' => $user->id,
                 'name' => $user->name,
                 'email' => $user->email,
+                'whatsapp' => $user->whatsapp,
                 'roles' => $user->getRoleNames()->values()->all(),
             ],
         ];
