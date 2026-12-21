@@ -17,22 +17,29 @@ class EmprestimoSeeder extends Seeder
             return;
         }
 
-        $periodicidades = ['mensal', 'quinzenal', 'semanal', 'diaria'];
+        $periodicidades = ['mensal', 'quinzenal', 'semanal'];
         $tiposCalculo = ['price', 'simples'];
         $statuses = ['ativo', 'ativo', 'ativo', 'quitado', 'inadimplente'];
 
-        for ($i = 1; $i <= 10; $i++) {
+        $totalEmprestimos = 200;
+        $now = now();
+
+        for ($i = 1; $i <= $totalEmprestimos; $i++) {
             $cliente = $clientes[($i - 1) % $clientes->count()];
-            $quantidadeParcelas = 10 + ($i % 5); // 10, 11, 12, 13, 14
-            $valorPrincipal = 2000 + ($i * 500);
-            $taxaJurosMensal = 2.5 + ($i * 0.25);
+            $quantidadeParcelas = 10 + (($i - 1) % 11); // 10 a 20 parcelas
+            $valorPrincipal = round(1500 + (($i % 25) * 350) + (($i % 7) * 120), 2);
+            $taxaJurosMensal = round(1.8 + (($i % 12) * 0.35), 2);
             $taxaAbertura = 50.00;
             $periodicidade = $periodicidades[$i % count($periodicidades)];
             $tipoCalculo = $tiposCalculo[$i % count($tiposCalculo)];
             $status = $statuses[$i % count($statuses)];
 
-            $dataContratacao = Carbon::now()->subMonths(4)->addDays($i * 2);
-            $primeiroVencimento = (clone $dataContratacao)->addMonth();
+            $dataContratacao = Carbon::now()->subMonths(6)->addDays($i);
+            $primeiroVencimento = match ($periodicidade) {
+                'semanal' => (clone $dataContratacao)->addWeek(),
+                'quinzenal' => (clone $dataContratacao)->addDays(15),
+                default => (clone $dataContratacao)->addMonth(),
+            };
 
             $jurosTotais = round($valorPrincipal * ($taxaJurosMensal / 100) * ($quantidadeParcelas / 10), 2);
             $valorTotal = round($valorPrincipal + $jurosTotais + $taxaAbertura, 2);
@@ -55,8 +62,8 @@ class EmprestimoSeeder extends Seeder
                     'valor_parcela' => $valorParcela,
                     'valor_total' => $valorTotal,
                     'status' => $status,
-                    'updated_at' => now(),
-                    'created_at' => now(),
+                    'updated_at' => $now,
+                    'created_at' => $now,
                 ]
             );
         }
