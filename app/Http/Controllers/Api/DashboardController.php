@@ -16,8 +16,8 @@ use Illuminate\Support\Facades\DB;
 class DashboardController extends Controller
 {
     private const PARCELA_PENDENTE_STATUS = ['pendente', 'parcial', 'atrasada'];
+    private const PARCELA_QUITADA_STATUS = ['pago', 'quitada'];
     private const EMPRESTIMO_APROVADO_STATUS = ['aprovado', 'ativo', 'quitado'];
-    private const EMPRESTIMO_REJEITADO_STATUS = ['rejeitado', 'cancelado', 'negado'];
 
     public function index(Request $request): JsonResponse
     {
@@ -51,30 +51,9 @@ class DashboardController extends Controller
             ->whereIn('status', self::PARCELA_PENDENTE_STATUS)
             ->count();
 
-        // Aproximação histórica usando parcelas criadas até ontem (ajuste se tiver tabela de auditoria de baixas)
         $baixasPendentesAnterior = $this->parcelasQuery($ownerId)
             ->whereIn('status', self::PARCELA_PENDENTE_STATUS)
             ->whereDate('created_at', '<=', $ontem)
-            ->count();
-
-        $aprovadasHoje = $this->emprestimosQuery($ownerId)
-            ->whereIn('status', self::EMPRESTIMO_APROVADO_STATUS)
-            ->whereDate('created_at', $hoje)
-            ->count();
-
-        $aprovadasOntem = $this->emprestimosQuery($ownerId)
-            ->whereIn('status', self::EMPRESTIMO_APROVADO_STATUS)
-            ->whereDate('created_at', $ontem)
-            ->count();
-
-        $rejeitadasHoje = $this->emprestimosQuery($ownerId)
-            ->whereIn('status', self::EMPRESTIMO_REJEITADO_STATUS)
-            ->whereDate('created_at', $hoje)
-            ->count();
-
-        $rejeitadasOntem = $this->emprestimosQuery($ownerId)
-            ->whereIn('status', self::EMPRESTIMO_REJEITADO_STATUS)
-            ->whereDate('created_at', $ontem)
             ->count();
 
         $clientesTotal = $this->clientesQuery($ownerId)->count();
@@ -100,7 +79,28 @@ class DashboardController extends Controller
             ? round(($receitaMes / $metaMensal) * 100, 2)
             : 0.0;
 
-        // 3. Série temporal do gráfico
+        // 3. Resumo financeiro (lucro parcela a parcela paga/quitada)
+        $totalInvestido = (float) $this->emprestimosQuery($ownerId)
+            ->whereIn('status', self::EMPRESTIMO_APROVADO_STATUS)
+            ->sum('valor_principal');
+
+        $totalRecebido = (float) $this->parcelasQuery($ownerId)
+            ->sum('valor_pago');
+
+        $parcelasPorEmprestimo = EmprestimoParcela::query()
+            ->select('emprestimo_id', DB::raw('COUNT(*) as total_parcelas'))
+            ->groupBy('emprestimo_id');
+
+        $totalLucro = (float) $this->parcelasQuery($ownerId)
+            ->join('emprestimos as e', 'e.id', '=', 'emprestimo_parcelas.emprestimo_id')
+            ->joinSub($parcelasPorEmprestimo, 'pe', fn ($join) => $join->on('pe.emprestimo_id', '=', 'e.id'))
+            ->whereIn('emprestimo_parcelas.status', self::PARCELA_QUITADA_STATUS)
+            ->selectRaw(
+                'COALESCE(SUM(emprestimo_parcelas.valor_pago - (e.valor_principal / NULLIF(pe.total_parcelas, 0))), 0) as lucro'
+            )
+            ->value('lucro');
+
+        // 4. Série temporal do gráfico
         $serie = $this->montarSerieEstatisticas($ownerId, $aba, $dataInicio, $dataFim);
 
         return response()->json([
@@ -111,8 +111,6 @@ class DashboardController extends Controller
             ],
             'cards' => [
                 'baixas_pendentes' => $this->formatarCard($baixasPendentesAtual, $baixasPendentesAnterior),
-                'aprovadas_hoje' => $this->formatarCard($aprovadasHoje, $aprovadasOntem),
-                'rejeitadas_hoje' => $this->formatarCard($rejeitadasHoje, $rejeitadasOntem),
                 'clientes_cadastrados' => $this->formatarCard($clientesTotal, $clientesAteOntem),
             ],
             'meta_a_bater' => [
@@ -120,6 +118,11 @@ class DashboardController extends Controller
                 'meta' => round($metaMensal, 2),
                 'receita' => round($receitaMes, 2),
                 'hoje' => round($receitaHoje, 2),
+            ],
+            'resumo_financeiro' => [
+                'total_investido' => round($totalInvestido, 2),
+                'total_recebido' => round($totalRecebido, 2),
+                'total_lucro' => round($totalLucro, 2),
             ],
             'estatisticas' => [
                 'aba' => $aba,
