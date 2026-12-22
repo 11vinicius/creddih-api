@@ -15,6 +15,7 @@ return [
 
     'name' => env('APP_NAME', 'Laravel'),
 
+    'frontend_url' => env('FRONTEND_URL', 'http://187.127.59.110'),
     /*
     |--------------------------------------------------------------------------
     | Application Environment

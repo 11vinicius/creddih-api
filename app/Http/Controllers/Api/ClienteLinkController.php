@@ -1,4 +1,5 @@
 <?php
+
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
@@ -32,10 +33,10 @@ class ClienteLinkController extends Controller
         }
 
         $frontendUrl = rtrim(
-            env('FRONTEND_URL')
-                ?: config('app.frontend_url')
+            config('app.frontend_url')
+                ?: env('FRONTEND_URL')
                 ?: ($origin ?: $refererHost)
-                ?: 'http://localhost:5173',
+                ?: 'http://187.127.59.110',
             '/'
         );
 
@@ -44,7 +45,7 @@ class ClienteLinkController extends Controller
             'expires_at' => date('c', $expiresAt),
             'url' => "{$frontendUrl}/cadastro/{$token}",
         ]);
-    }               
+    }
 
     public function validar(string $token)
     {
