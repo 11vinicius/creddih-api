@@ -6,6 +6,8 @@ use App\Http\Controllers\Api\EmprestimoController;
 use App\Http\Controllers\Api\EmprestimoParcelaController;
 use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\GerenteController;
+use App\Http\Controllers\Api\ClienteLinkController;
+
 
 
 use Illuminate\Support\Facades\Route;
@@ -36,6 +38,7 @@ Route::prefix('auth')->group(function () {
 Route::middleware('auth:api')->group(function () {
 
     Route::apiResource('clientes', ClienteController::class);
+    Route::post('clientes/link-cadastro', [ClienteLinkController::class, 'gerar']);
 
     Route::apiResource('emprestimos', EmprestimoController::class);
     Route::patch('parcelas/{parcela}/baixar', [EmprestimoParcelaController::class, 'baixar']);
@@ -43,4 +46,10 @@ Route::middleware('auth:api')->group(function () {
     Route::apiResource('parcelas', EmprestimoParcelaController::class);
     Route::get('/dashboard', [DashboardController::class, 'index']);
     Route::apiResource('gerentes', GerenteController::class);
+});
+
+
+Route::middleware('throttle:30,1')->group(function () {
+    Route::get('/cadastro-cliente/{token}', [ClienteLinkController::class, 'validar']);
+    Route::post('/cadastro-cliente/{token}', [ClienteLinkController::class, 'cadastrarPublico']);
 });
