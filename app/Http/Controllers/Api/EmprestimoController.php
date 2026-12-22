@@ -13,8 +13,11 @@ class EmprestimoController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
+        $userId = $request->user()->id;
+
         $query = Emprestimo::query()
-            ->with(['cliente:id,nome_completo,cpf,telefone_1'])
+            ->whereHas('cliente', fn ($q) => $q->where('user_id', $userId))
+            ->with(['cliente:id,user_id,nome_completo,cpf,telefone_1'])
             ->withCount([
                 'parcelas',
                 'parcelas as parcelas_pagas_count' => fn ($q) => $q->where('status', 'pago'),
@@ -34,8 +37,16 @@ class EmprestimoController extends Controller
 
     public function store(Request $request): JsonResponse
     {
+        $userId = $request->user()->id;
+
         $validated = $request->validate([
-            'cliente_id' => ['required', 'integer', 'exists:clientes,id'],
+            'cliente_id' => [
+                'required',
+                'integer',
+                Rule::exists('clientes', 'id')
+                    ->where('user_id', $userId)
+                    ->whereNull('deleted_at'),
+            ],
             'valor_principal' => ['required', 'numeric', 'min:0.01'],
             'taxa_juros_mensal' => ['nullable', 'numeric', 'min:0'],
             'quantidade_parcelas' => ['required', 'integer', 'min:1', 'max:120'],
@@ -112,7 +123,7 @@ class EmprestimoController extends Controller
 
             $emprestimo->parcelas()->insert($linhasParcelas);
 
-            return $emprestimo->load(['cliente:id,nome_completo,cpf,telefone_1', 'parcelas']);
+            return $emprestimo->load(['cliente:id,user_id,nome_completo,cpf,telefone_1', 'parcelas']);
         });
 
         return response()->json([
@@ -121,19 +132,26 @@ class EmprestimoController extends Controller
         ], 201);
     }
 
-    public function show(string $id): JsonResponse
+    public function show(Request $request, string $id): JsonResponse
     {
-        $emprestimo = Emprestimo::with([
-            'cliente:id,nome_completo,cpf,telefone_1',
-            'parcelas',
-        ])->findOrFail($id);
+        $userId = $request->user()->id;
+
+        $emprestimo = Emprestimo::whereHas('cliente', fn ($q) => $q->where('user_id', $userId))
+            ->with([
+                'cliente:id,user_id,nome_completo,cpf,telefone_1',
+                'parcelas',
+            ])
+            ->findOrFail($id);
 
         return response()->json(['data' => $emprestimo]);
     }
 
     public function update(Request $request, string $id): JsonResponse
     {
-        $emprestimo = Emprestimo::findOrFail($id);
+        $userId = $request->user()->id;
+
+        $emprestimo = Emprestimo::whereHas('cliente', fn ($q) => $q->where('user_id', $userId))
+            ->findOrFail($id);
 
         $validated = $request->validate([
             'status' => ['sometimes', Rule::in(['ativo', 'pendente', 'quitado', 'inadimplente'])],
@@ -144,13 +162,17 @@ class EmprestimoController extends Controller
 
         return response()->json([
             'message' => 'Empréstimo atualizado com sucesso!',
-            'data' => $emprestimo->fresh(['cliente:id,nome_completo,cpf,telefone_1', 'parcelas']),
+            'data' => $emprestimo->fresh(['cliente:id,user_id,nome_completo,cpf,telefone_1', 'parcelas']),
         ]);
     }
 
-    public function destroy(string $id): JsonResponse
+    public function destroy(Request $request, string $id): JsonResponse
     {
-        $emprestimo = Emprestimo::findOrFail($id);
+        $userId = $request->user()->id;
+
+        $emprestimo = Emprestimo::whereHas('cliente', fn ($q) => $q->where('user_id', $userId))
+            ->findOrFail($id);
+
         $emprestimo->delete();
 
         return response()->json(['message' => 'Empréstimo excluído com sucesso!']);

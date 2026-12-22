@@ -4,11 +4,22 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Cliente;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
 
 class ClienteLinkController extends Controller
 {
+    private const CAMPOS_DOCUMENTOS = [
+        'selfie_cliente',
+        'documento_frente',
+        'documento_verso',
+        'comprovante_endereco',
+        'documento_adicional',
+    ];
+
     public function gerar(Request $request)
     {
         $hours = (int) $request->input('expires_in_hours', 72);
@@ -67,42 +78,96 @@ class ClienteLinkController extends Controller
             return response()->json(['message' => 'Link inválido ou expirado.'], 422);
         }
 
+        $userId = (int) $data['uid'];
+
+        if ($request->exists('cpf')) {
+            $request->merge(['cpf' => $this->normalizarCpf($request->input('cpf'))]);
+        }
+
         $request->validate([
             'nome_completo' => ['required', 'string', 'max:255'],
             'email' => ['nullable', 'email', 'max:255'],
-            'cpf' => ['nullable', 'string', 'max:14'],
+            'cpf' => [
+                'nullable',
+                'string',
+                'size:11',
+                Rule::unique('clientes', 'cpf')
+                    ->where(fn ($query) => $query->where('user_id', $userId)),
+            ],
             'selfie_cliente' => ['required', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:10240'],
             'documento_frente' => ['required', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:10240'],
             'documento_verso' => ['required', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:10240'],
             'comprovante_endereco' => ['required', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:10240'],
             'documento_adicional' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:10240'],
+        ], [
+            'cpf.size' => 'O CPF deve conter exatamente 11 dígitos.',
+            'cpf.unique' => 'Este CPF já está cadastrado para este usuário.',
         ]);
 
-        return DB::transaction(function () use ($request, $data) {
-            $payload = $request->except([
-                'selfie_cliente',
-                'documento_frente',
-                'documento_verso',
-                'comprovante_endereco',
-                'documento_adicional',
-            ]);
+        $payload = $request->except(self::CAMPOS_DOCUMENTOS);
+        $payload['user_id'] = $userId;
+        $payload['status'] = $payload['status'] ?? 'ativo';
 
-            $payload['user_id'] = $data['uid'];
-            $payload['status'] = $payload['status'] ?? 'ativo';
+        foreach (self::CAMPOS_DOCUMENTOS as $campo) {
+            if ($request->hasFile($campo)) {
+                $payload[$campo] = $request->file($campo)->store("clientes/{$userId}", 'public');
+            }
+        }
 
-            foreach (['selfie_cliente', 'documento_frente', 'documento_verso', 'comprovante_endereco', 'documento_adicional'] as $campo) {
-                if ($request->hasFile($campo)) {
-                    $payload[$campo] = $request->file($campo)->store("clientes/{$data['uid']}", 'public');
-                }
+        try {
+            $cliente = DB::transaction(function () use ($payload) {
+                return Cliente::create($payload);
+            });
+        } catch (QueryException $e) {
+            $this->removerDocumentosEnviados($request, $payload);
+
+            if ($this->isCpfDuplicado($e)) {
+                $mensagem = 'Este CPF já está cadastrado para este usuário.';
+
+                return response()->json([
+                    'message' => $mensagem,
+                    'errors' => [
+                        'cpf' => [$mensagem],
+                    ],
+                ], 422);
             }
 
-            $cliente = Cliente::create($payload);
+            throw $e;
+        }
 
-            return response()->json([
-                'message' => 'Cadastro enviado com sucesso!',
-                'id' => $cliente->id,
-            ], 201);
-        });
+        return response()->json([
+            'message' => 'Cadastro enviado com sucesso!',
+            'id' => $cliente->id,
+        ], 201);
+    }
+
+    private function normalizarCpf(mixed $cpf): ?string
+    {
+        if ($cpf === null) {
+            return null;
+        }
+
+        $digitos = preg_replace('/\D+/', '', (string) $cpf);
+
+        return $digitos === '' ? null : $digitos;
+    }
+
+    private function isCpfDuplicado(QueryException $e): bool
+    {
+        $code = $e->errorInfo[1] ?? null;
+        $sqlState = $e->errorInfo[0] ?? null;
+
+        return in_array($code, [1062], true)
+            || in_array($sqlState, ['23000', '23505'], true);
+    }
+
+    private function removerDocumentosEnviados(Request $request, array $payload): void
+    {
+        foreach (self::CAMPOS_DOCUMENTOS as $campo) {
+            if ($request->hasFile($campo) && !empty($payload[$campo])) {
+                Storage::disk('public')->delete($payload[$campo]);
+            }
+        }
     }
 
     private function decodeToken(string $token): ?array
