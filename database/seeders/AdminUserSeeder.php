@@ -28,13 +28,13 @@ class AdminUserSeeder extends Seeder
         // Opcional: permissões iniciais para gerente (ajuste conforme suas policies/middlewares)
         $managerRole->syncPermissions([]);
 
-        $email = env('ADMIN_EMAIL', 'admin@exemplo.com');
+        $email = env('ADMIN_EMAIL', 'vinicius@gmail.com');
 
         $admin = User::query()->updateOrCreate(
             ['email' => $email],
             [
                 'name' => env('ADMIN_NAME', 'Administrador'),
-                'password' => env('ADMIN_PASSWORD', 'Mudar@123456'),
+                'password' => env('ADMIN_PASSWORD', 'Vini@1234'),
                 'email_verified_at' => now(),
             ]
         );

@@ -147,4 +147,67 @@ class EmprestimoParcelaController extends Controller
             'parcelas_atualizadas' => $resultado['parcelas_atualizadas'],
         ]);
     }
+
+
+    public function pagamentosDoDia(Request $request): JsonResponse
+    {
+        $dados = $request->validate([
+            'data' => ['nullable', 'date_format:Y-m-d'],
+        ]);
+
+        $data = $dados['data'] ?? now()->format('Y-m-d');
+
+        $parcelasPagas = EmprestimoParcela::query()
+            ->with([
+                'emprestimo:id,cliente_id,status',
+                'emprestimo.cliente',
+            ])
+            ->whereDate('data_pagamento', $data)
+            ->where('valor_pago', '>', 0)
+            ->orderByDesc('updated_at')
+            ->orderBy('id')
+            ->get();
+
+        $pagamentos = $parcelasPagas->map(function (EmprestimoParcela $parcela) {
+            $emprestimo = $parcela->emprestimo;
+            $cliente = $emprestimo?->cliente;
+
+            $nomeCliente = $cliente?->nome
+                ?? $cliente?->nome_completo
+                ?? $cliente?->razao_social
+                ?? $cliente?->name;
+
+            $documentoCliente = $cliente?->cpf_cnpj
+                ?? $cliente?->cpf
+                ?? $cliente?->cnpj
+                ?? $cliente?->documento;
+
+            return [
+                'parcela_id' => $parcela->id,
+                'emprestimo_id' => $parcela->emprestimo_id,
+                'numero_parcela' => $parcela->numero ?? null,
+                'vencimento' => $parcela->vencimento,
+                'pagamento' => [
+                    'data_pagamento' => $parcela->data_pagamento,
+                    'valor_parcela' => (float) $parcela->valor,
+                    'valor_pago' => (float) $parcela->valor_pago,
+                    'saldo_restante' => round(max(0, (float) $parcela->valor - (float) $parcela->valor_pago), 2),
+                    'status' => $parcela->status,
+                ],
+                'cliente' => $cliente ? [
+                    'id' => $cliente->id,
+                    'nome' => $nomeCliente,
+                    'documento' => $documentoCliente,
+                    'telefone' => $cliente->telefone ?? $cliente->celular ?? null,
+                ] : null,
+            ];
+        });
+
+        return response()->json([
+            'data_referencia' => $data,
+            'quantidade' => $pagamentos->count(),
+            'total_recebido' => round((float) $parcelasPagas->sum('valor_pago'), 2),
+            'pagamentos' => $pagamentos,
+        ]);
+    }
 }
