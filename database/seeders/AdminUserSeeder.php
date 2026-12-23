@@ -28,18 +28,31 @@ class AdminUserSeeder extends Seeder
         // Opcional: permissões iniciais para gerente (ajuste conforme suas policies/middlewares)
         $managerRole->syncPermissions([]);
 
-        $email = env('ADMIN_EMAIL', 'vinicius@gmail.com');
-
-        $admin = User::query()->updateOrCreate(
-            ['email' => $email],
+        $admins = [
             [
-                'name' => env('ADMIN_NAME', 'Administrador'),
-                'password' => env('ADMIN_PASSWORD', 'Vini@1234'),
-                'email_verified_at' => now(),
-            ]
-        );
+                'name' => env('ADMIN_NAME', 'Vinicius'),
+                'email' => env('ADMIN_EMAIL', 'vinicius@gmail.com'),
+                'password' => env('ADMIN_PASSWORD', 'vinicesar7813'),
+            ],
+            [
+                'name' => env('ADMIN_2_NAME', 'Enio'),
+                'email' => env('ADMIN_2_EMAIL', 'enio@gmail.com'),
+                'password' => env('ADMIN_2_PASSWORD', 'Vini@1234'),
+            ],
+        ];
 
-        $admin->syncRoles([$adminRole]);
+        foreach ($admins as $adminData) {
+            $admin = User::query()->updateOrCreate(
+                ['email' => $adminData['email']],
+                [
+                    'name' => $adminData['name'],
+                    'password' => $adminData['password'],
+                    'email_verified_at' => now(),
+                ]
+            );
+
+            $admin->syncRoles([$adminRole]);
+        }
 
         app()[PermissionRegistrar::class]->forgetCachedPermissions();
     }
