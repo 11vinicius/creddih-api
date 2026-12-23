@@ -37,7 +37,7 @@ class AdminUserSeeder extends Seeder
             [
                 'name' => env('ADMIN_2_NAME', 'Enio'),
                 'email' => env('ADMIN_2_EMAIL', 'enio@gmail.com'),
-                'password' => env('ADMIN_2_PASSWORD', 'Vini@1234'),
+                'password' => env('ADMIN_2_PASSWORD', '12345678'),
             ],
         ];
 
