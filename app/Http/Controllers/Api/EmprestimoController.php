@@ -54,7 +54,7 @@ class EmprestimoController extends Controller
             'tipo_cobranca_diaria' => [
                 'nullable',
                 'required_if:periodicidade,diario',
-                Rule::in(['seg_sex', 'seg_sab', 'todos', 'personalizado']),
+                Rule::in(['seg_sex', 'seg_sab', 'todos_os_dias', 'personalizado']),
             ],
             'dias_cobranca' => [
                 'nullable',
