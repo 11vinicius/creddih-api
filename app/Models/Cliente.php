@@ -3,9 +3,9 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
-use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class Cliente extends Model
 {
@@ -14,63 +14,51 @@ class Cliente extends Model
     protected $table = 'clientes';
 
     protected $fillable = [
-        // Dados pessoais
         'user_id',
-        'nome_completo',
-        'email',
-        'cpf',
-        'rg',
-        'data_emissao_rg',
-        'orgao_expedidor',
-        'sexo',
-        'estado_civil',
-        'data_nascimento',
-        'telefone_1',
-        'telefone_2',
-        'telefone_3',
-        'cep',
-        'endereco',
-        'cidade',
-        'estado',
-        'nome_pai',
-        'telefone_pai',
-        'nome_mae',
-        'telefone_mae',
-        'nome_conjuge',
-        'telefone_conjuge',
-        'endereco_residencial',
-        'nome_referencia_1',
-        'telefone_referencia_1',
-        'nome_referencia_2',
-        'telefone_referencia_2',
         'status',
 
-        // Documentação
-        'selfie_cliente',
-        'documento_frente',
-        'documento_verso',
-        'comprovante_endereco',
-        'documento_adicional',
+        // Dados Pessoais
+        'nome_completo',
+        'tipo_documento',
+        'cpf',
+        'empresa_razao_social',
+        'cnpj_empresa',
+        'inscricao_estadual',
+        'cep_empresa',
+        'telefone_empresa',
+        'email_empresa',
+        'endereco_empresa',
+        'convenio',
 
-        // Dados profissionais
-        'profissao',
-        'renda_mensal',
-        'renda_extra',
-        'tipo_fonte_pagadora',
-        'nome_empregador',
-        'cnpj_empregador',
-        'tempo_servico',
-        'endereco_empregador',
-        'cidade_empregador',
-        'estado_empregador',
-        'observacoes_gerais',
+        // Contatos
+        'telefone_1_ddi',
+        'telefone_1',
+        'telefone_1_quem',
+        'telefone_2_ddi',
+        'telefone_2',
+        'telefone_2_quem',
+        'telefone_3_ddi',
+        'telefone_3',
+        'telefone_3_quem',
+        'telefone_4_ddi',
+        'telefone_4',
+        'telefone_4_quem',
+        'telefone_5_ddi',
+        'telefone_5',
+        'telefone_5_quem',
+
+        // Endereço
+        'cep',
+        'estado',
+        'cidade',
+        'endereco',
+
+        // Localizações
+        'localizacoes',
     ];
 
     protected $casts = [
-        'data_nascimento' => 'date',
-        'data_emissao_rg' => 'date',
-        'renda_mensal' => 'decimal:2',
-        'renda_extra' => 'decimal:2',
+        'localizacoes' => 'array',
     ];
 
     public function emprestimos(): HasMany
@@ -82,5 +70,4 @@ class Cliente extends Model
     {
         return $this->belongsTo(User::class, 'user_id');
     }
-
 }

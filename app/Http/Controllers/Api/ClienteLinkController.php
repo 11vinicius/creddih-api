@@ -7,19 +7,10 @@ use App\Models\Cliente;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 
 class ClienteLinkController extends Controller
 {
-    private const CAMPOS_DOCUMENTOS = [
-        'selfie_cliente',
-        'documento_frente',
-        'documento_verso',
-        'comprovante_endereco',
-        'documento_adicional',
-    ];
-
     public function gerar(Request $request)
     {
         $hours = (int) $request->input('expires_in_hours', 72);
@@ -80,47 +71,94 @@ class ClienteLinkController extends Controller
 
         $userId = (int) $data['uid'];
 
-        if ($request->exists('cpf')) {
-            $request->merge(['cpf' => $this->normalizarCpf($request->input('cpf'))]);
-        }
+        $request->merge([
+            'cpf' => $this->somenteDigitos($request->input('cpf')),
+            'cnpj_empresa' => $this->somenteDigitos($request->input('cnpj_empresa')),
+            'cep_empresa' => $this->somenteDigitos($request->input('cep_empresa')),
+            'telefone_empresa' => $this->somenteDigitos($request->input('telefone_empresa')),
+            'cep' => $this->somenteDigitos($request->input('cep')),
+            'estado' => $request->filled('estado') ? strtoupper(trim((string) $request->input('estado'))) : null,
+            'telefone_1' => $this->somenteDigitos($request->input('telefone_1')),
+            'telefone_2' => $this->somenteDigitos($request->input('telefone_2')),
+            'telefone_3' => $this->somenteDigitos($request->input('telefone_3')),
+            'telefone_4' => $this->somenteDigitos($request->input('telefone_4')),
+            'telefone_5' => $this->somenteDigitos($request->input('telefone_5')),
+        ]);
 
-        $request->validate([
+        $dados = $request->validate([
             'nome_completo' => ['required', 'string', 'max:255'],
-            'email' => ['nullable', 'email', 'max:255'],
+            'tipo_documento' => ['nullable', 'string', 'max:20'],
             'cpf' => [
-                'nullable',
+                'required',
                 'string',
                 'size:11',
                 Rule::unique('clientes', 'cpf')
                     ->where(fn ($query) => $query->where('user_id', $userId)),
             ],
-            'selfie_cliente' => ['required', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:10240'],
-            'documento_frente' => ['required', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:10240'],
-            'documento_verso' => ['required', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:10240'],
-            'comprovante_endereco' => ['required', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:10240'],
-            'documento_adicional' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:10240'],
+            'empresa_razao_social' => ['nullable', 'string', 'max:255'],
+            'cnpj_empresa' => ['nullable', 'string', 'size:14'],
+            'inscricao_estadual' => ['nullable', 'string', 'max:30'],
+            'cep_empresa' => ['nullable', 'string', 'size:8'],
+            'telefone_empresa' => ['nullable', 'string', 'max:20'],
+            'email_empresa' => ['nullable', 'email', 'max:255'],
+            'endereco_empresa' => ['nullable', 'string', 'max:255'],
+            'convenio' => ['nullable', 'string', 'max:120'],
+
+            'telefone_1_ddi' => ['nullable', 'string', 'max:10'],
+            'telefone_1' => ['required', 'string', 'min:10', 'max:15'],
+            'telefone_1_quem' => ['nullable', 'string', 'max:120'],
+
+            'telefone_2_ddi' => ['nullable', 'string', 'max:10'],
+            'telefone_2' => ['required', 'string', 'min:10', 'max:15'],
+            'telefone_2_quem' => ['nullable', 'string', 'max:120'],
+
+            'telefone_3_ddi' => ['nullable', 'string', 'max:10'],
+            'telefone_3' => ['required', 'string', 'min:10', 'max:15'],
+            'telefone_3_quem' => ['nullable', 'string', 'max:120'],
+
+            'telefone_4_ddi' => ['nullable', 'string', 'max:10'],
+            'telefone_4' => ['nullable', 'string', 'min:10', 'max:15'],
+            'telefone_4_quem' => ['nullable', 'string', 'max:120'],
+
+            'telefone_5_ddi' => ['nullable', 'string', 'max:10'],
+            'telefone_5' => ['nullable', 'string', 'min:10', 'max:15'],
+            'telefone_5_quem' => ['nullable', 'string', 'max:120'],
+
+            'cep' => ['nullable', 'string', 'size:8'],
+            'estado' => ['nullable', 'string', 'size:2'],
+            'cidade' => ['nullable', 'string', 'max:120'],
+            'endereco' => ['nullable', 'string', 'max:255'],
+
+            'localizacoes' => ['required', 'array', 'min:3', 'max:5'],
+            'localizacoes.0.nome' => ['required', 'string', 'max:120'],
+            'localizacoes.0.link_maps' => ['required', 'url', 'max:500'],
+            'localizacoes.1.nome' => ['required', 'string', 'max:120'],
+            'localizacoes.1.link_maps' => ['required', 'url', 'max:500'],
+            'localizacoes.2.nome' => ['required', 'string', 'max:120'],
+            'localizacoes.2.link_maps' => ['required', 'url', 'max:500'],
+            'localizacoes.3.nome' => ['nullable', 'string', 'max:120'],
+            'localizacoes.3.link_maps' => ['nullable', 'url', 'max:500'],
+            'localizacoes.4.nome' => ['nullable', 'string', 'max:120'],
+            'localizacoes.4.link_maps' => ['nullable', 'url', 'max:500'],
         ], [
+            'cpf.required' => 'O CPF é obrigatório.',
             'cpf.size' => 'O CPF deve conter exatamente 11 dígitos.',
             'cpf.unique' => 'Este CPF já está cadastrado para este usuário.',
+            'telefone_1.required' => 'O Telefone 1 é obrigatório.',
+            'telefone_2.required' => 'O Telefone 2 é obrigatório.',
+            'telefone_3.required' => 'O Telefone 3 é obrigatório.',
+            'localizacoes.min' => 'Informe pelo menos 3 localizações.',
         ]);
 
-        $payload = $request->except(self::CAMPOS_DOCUMENTOS);
-        $payload['user_id'] = $userId;
-        $payload['status'] = $payload['status'] ?? 'ativo';
-
-        foreach (self::CAMPOS_DOCUMENTOS as $campo) {
-            if ($request->hasFile($campo)) {
-                $payload[$campo] = $request->file($campo)->store("clientes/{$userId}", 'public');
-            }
-        }
+        $dados['user_id'] = $userId;
+        $dados['status'] = 'ativo';
+        $dados['tipo_documento'] = $dados['tipo_documento'] ?? 'CPF';
 
         try {
-            $cliente = DB::transaction(function () use ($payload) {
-                return Cliente::create($payload);
+            $cliente = DB::transaction(function () use ($dados) {
+                return Cliente::create($dados);
             });
         } catch (QueryException $e) {
-            $this->removerDocumentosEnviados($request, $payload);
-
             if ($this->isCpfDuplicado($e)) {
                 $mensagem = 'Este CPF já está cadastrado para este usuário.';
 
@@ -141,13 +179,13 @@ class ClienteLinkController extends Controller
         ], 201);
     }
 
-    private function normalizarCpf(mixed $cpf): ?string
+    private function somenteDigitos(mixed $valor): ?string
     {
-        if ($cpf === null) {
+        if ($valor === null) {
             return null;
         }
 
-        $digitos = preg_replace('/\D+/', '', (string) $cpf);
+        $digitos = preg_replace('/\D+/', '', (string) $valor);
 
         return $digitos === '' ? null : $digitos;
     }
@@ -159,15 +197,6 @@ class ClienteLinkController extends Controller
 
         return in_array($code, [1062], true)
             || in_array($sqlState, ['23000', '23505'], true);
-    }
-
-    private function removerDocumentosEnviados(Request $request, array $payload): void
-    {
-        foreach (self::CAMPOS_DOCUMENTOS as $campo) {
-            if ($request->hasFile($campo) && !empty($payload[$campo])) {
-                Storage::disk('public')->delete($payload[$campo]);
-            }
-        }
     }
 
     private function decodeToken(string $token): ?array

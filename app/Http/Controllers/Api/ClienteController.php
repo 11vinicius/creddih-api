@@ -6,33 +6,31 @@ use App\Http\Controllers\Controller;
 use App\Models\Cliente;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 
 class ClienteController extends Controller
 {
-    private const CAMPOS_DOCUMENTOS = [
-        'selfie_cliente',
-        'documento_frente',
-        'documento_verso',
-        'comprovante_endereco',
-        'documento_adicional',
-    ];
-
     public function index(Request $request)
     {
         $userId = auth('api')->id();
 
         $clientes = Cliente::query()
             ->where('user_id', $userId)
-            ->when($request->busca, function ($query, $busca) {$query->where(function ($q) use ($busca) {
-                    $q->where('nome_completo', 'like', "\%{$busca}%")
-                      ->orWhere('cpf', 'like', "%{$busca}%")
-                      ->orWhere('email', 'like', "%{$busca}%");
+            ->when($request->busca, function ($query, $busca) {
+                $digitos = preg_replace('/\D+/', '', (string) $busca);
+                $query->where(function ($q) use ($busca, $digitos) {
+                    $q->where('nome_completo', 'like', "%{$busca}%")
+                        ->orWhere('empresa_razao_social', 'like', "%{$busca}%")
+                        ->orWhere('email_empresa', 'like', "%{$busca}%");
+
+                    if ($digitos !== '') {
+                        $q->orWhere('cpf', 'like', "%{$digitos}%")
+                            ->orWhere('cnpj_empresa', 'like', "%{$digitos}%");
+                    }
                 });
             })
-            ->when($request->status, function ($query,$status) {
-                $query->where('status',$status);
+            ->when($request->status, function ($query, $status) {
+                $query->where('status', $status);
             })
             ->latest()
             ->paginate($request->get('per_page', 15));
@@ -43,15 +41,13 @@ class ClienteController extends Controller
     public function store(Request $request)
     {
         $userId = (int) auth('api')->id();
-        $dados =$this->validar($request, null,$userId);
-        $dados['user_id'] =$userId;
-
-        $dados =$this->uploadDocumentos($request,$dados);
+        $dados = $this->validar($request, null, $userId);
+        $dados['user_id'] = $userId;
+        $dados['status'] = $dados['status'] ?? 'ativo';
 
         try {
             $cliente = Cliente::create($dados);
-        } catch (QueryException $e) {$this->removerDocumentosEnviados($request,$dados);
-
+        } catch (QueryException $e) {
             if ($this->isCpfDuplicado($e)) {
                 return $this->respostaCpfDuplicado();
             }
@@ -74,21 +70,16 @@ class ClienteController extends Controller
         ]);
     }
 
-    public function update(Request $request, Cliente$cliente)
+    public function update(Request $request, Cliente $cliente)
     {
         $this->autorizarCliente($cliente);
 
-        $userId = (int)$cliente->user_id;
-        $dados = $this->validar($request, $cliente->id,$userId);
-
-        $dados = $this->uploadDocumentos($request,
-            $dados,$cliente
-        );
+        $userId = (int) $cliente->user_id;
+        $dados = $this->validar($request, $cliente->id, $userId);
 
         try {
             $cliente->update($dados);
-        } catch (QueryException $e) {$this->removerDocumentosEnviados($request,$dados);
-
+        } catch (QueryException $e) {
             if ($this->isCpfDuplicado($e)) {
                 return $this->respostaCpfDuplicado();
             }
@@ -120,107 +111,112 @@ class ClienteController extends Controller
         }
     }
 
-    private function validar(Request $request, $id = null, ?int $userId = null)
+    private function validar(Request $request, $id = null, ?int $userId = null): array
     {
-        $userId =$userId ?? (int) auth('api')->id();
+        $userId = $userId ?? (int) auth('api')->id();
 
-        if ($request->exists('cpf')) {$cpfLimpo = $this->normalizarCpf($request->input('cpf'));
-            $request->merge(['cpf' =>$cpfLimpo]);
-        }
+        $request->merge([
+            'cpf' => $this->somenteDigitos($request->input('cpf')),
+            'cnpj_empresa' => $this->somenteDigitos($request->input('cnpj_empresa')),
+            'cep_empresa' => $this->somenteDigitos($request->input('cep_empresa')),
+            'telefone_empresa' => $this->somenteDigitos($request->input('telefone_empresa')),
+            'cep' => $this->somenteDigitos($request->input('cep')),
+            'estado' => $request->filled('estado') ? strtoupper(trim((string) $request->input('estado'))) : null,
+            'telefone_1' => $this->somenteDigitos($request->input('telefone_1')),
+            'telefone_2' => $this->somenteDigitos($request->input('telefone_2')),
+            'telefone_3' => $this->somenteDigitos($request->input('telefone_3')),
+            'telefone_4' => $this->somenteDigitos($request->input('telefone_4')),
+            'telefone_5' => $this->somenteDigitos($request->input('telefone_5')),
+        ]);
 
         return $request->validate([
-            'nome_completo' => ['required', 'string', 'max:255'],
-            'email' => ['nullable', 'email', 'max:255'],
+            'status' => ['nullable', 'string', 'max:40'],
 
+            // Dados Pessoais
+            'nome_completo' => ['required', 'string', 'max:255'],
+            'tipo_documento' => ['nullable', 'string', 'max:20'],
             'cpf' => [
-                'nullable',
+                'required',
                 'string',
                 'size:11',
                 Rule::unique('clientes', 'cpf')
-                    ->where(fn ($query) => $query->where('user_id',$userId))
+                    ->where(fn ($query) => $query->where('user_id', $userId))
                     ->ignore($id),
             ],
+            'empresa_razao_social' => ['nullable', 'string', 'max:255'],
+            'cnpj_empresa' => ['nullable', 'string', 'size:14'],
+            'inscricao_estadual' => ['nullable', 'string', 'max:30'],
+            'cep_empresa' => ['nullable', 'string', 'size:8'],
+            'telefone_empresa' => ['nullable', 'string', 'max:20'],
+            'email_empresa' => ['nullable', 'email', 'max:255'],
+            'endereco_empresa' => ['nullable', 'string', 'max:255'],
+            'convenio' => ['nullable', 'string', 'max:120'],
 
-            'rg' => ['nullable', 'string', 'max:20'],
-            'data_emissao_rg' => ['nullable', 'date'],
-            'orgao_expedidor' => ['nullable', 'string'],
+            // Contatos (3 obrigatórios, até 5)
+            'telefone_1_ddi' => ['nullable', 'string', 'max:10'],
+            'telefone_1' => ['required', 'string', 'min:10', 'max:15'],
+            'telefone_1_quem' => ['nullable', 'string', 'max:120'],
 
-            'sexo' => ['nullable', 'string'],
-            'estado_civil' => ['nullable', 'string'],
-            'data_nascimento' => ['nullable', 'date'],
+            'telefone_2_ddi' => ['nullable', 'string', 'max:10'],
+            'telefone_2' => ['required', 'string', 'min:10', 'max:15'],
+            'telefone_2_quem' => ['nullable', 'string', 'max:120'],
 
-            'telefone_1' => ['nullable', 'string'],
-            'telefone_2' => ['nullable', 'string'],
-            'telefone_3' => ['nullable', 'string'],
+            'telefone_3_ddi' => ['nullable', 'string', 'max:10'],
+            'telefone_3' => ['required', 'string', 'min:10', 'max:15'],
+            'telefone_3_quem' => ['nullable', 'string', 'max:120'],
 
-            'cep' => ['nullable', 'string'],
-            'endereco' => ['nullable', 'string'],
-            'cidade' => ['nullable', 'string'],
+            'telefone_4_ddi' => ['nullable', 'string', 'max:10'],
+            'telefone_4' => ['nullable', 'string', 'min:10', 'max:15'],
+            'telefone_4_quem' => ['nullable', 'string', 'max:120'],
+
+            'telefone_5_ddi' => ['nullable', 'string', 'max:10'],
+            'telefone_5' => ['nullable', 'string', 'min:10', 'max:15'],
+            'telefone_5_quem' => ['nullable', 'string', 'max:120'],
+
+            // Endereço
+            'cep' => ['nullable', 'string', 'size:8'],
             'estado' => ['nullable', 'string', 'size:2'],
+            'cidade' => ['nullable', 'string', 'max:120'],
+            'endereco' => ['nullable', 'string', 'max:255'],
 
-            'nome_pai' => ['nullable', 'string'],
-            'telefone_pai' => ['nullable', 'string'],
-
-            'nome_mae' => ['nullable', 'string'],
-            'telefone_mae' => ['nullable', 'string'],
-
-            'nome_conjuge' => ['nullable', 'string'],
-            'telefone_conjuge' => ['nullable', 'string'],
-
-            'endereco_residencial' => ['nullable', 'string'],
-
-            'nome_referencia_1' => ['nullable', 'string'],
-            'telefone_referencia_1' => ['nullable', 'string'],
-
-            'nome_referencia_2' => ['nullable', 'string'],
-            'telefone_referencia_2' => ['nullable', 'string'],
-
-            'status' => ['nullable', 'string'],
-
-            // Documentação
-            'selfie_cliente' => ['nullable', 'image', 'max:5120'],
-            'documento_frente' => ['nullable', 'file', 'max:5120'],
-            'documento_verso' => ['nullable', 'file', 'max:5120'],
-            'comprovante_endereco' => ['nullable', 'file', 'max:5120'],
-            'documento_adicional' => ['nullable', 'file', 'max:5120'],
-
-            // Dados profissionais
-            'profissao' => ['nullable', 'string'],
-            'renda_mensal' => ['nullable', 'numeric', 'min:0'],
-            'renda_extra' => ['nullable', 'numeric', 'min:0'],
-
-            'tipo_fonte_pagadora' => ['nullable', 'string'],
-            'nome_empregador' => ['nullable', 'string'],
-            'cnpj_empregador' => ['nullable', 'string'],
-
-            'tempo_servico' => ['nullable', 'string'],
-
-            'endereco_empregador' => ['nullable', 'string'],
-            'cidade_empregador' => ['nullable', 'string'],
-            'estado_empregador' => ['nullable', 'string', 'size:2'],
-
-            'observacoes_gerais' => ['nullable', 'string'],
+            // Localizações (3 obrigatórias, até 5)
+            'localizacoes' => ['required', 'array', 'min:3', 'max:5'],
+            'localizacoes.0.nome' => ['required', 'string', 'max:120'],
+            'localizacoes.0.link_maps' => ['required', 'url', 'max:500'],
+            'localizacoes.1.nome' => ['required', 'string', 'max:120'],
+            'localizacoes.1.link_maps' => ['required', 'url', 'max:500'],
+            'localizacoes.2.nome' => ['required', 'string', 'max:120'],
+            'localizacoes.2.link_maps' => ['required', 'url', 'max:500'],
+            'localizacoes.3.nome' => ['nullable', 'string', 'max:120'],
+            'localizacoes.3.link_maps' => ['nullable', 'url', 'max:500'],
+            'localizacoes.4.nome' => ['nullable', 'string', 'max:120'],
+            'localizacoes.4.link_maps' => ['nullable', 'url', 'max:500'],
         ], [
+            'cpf.required' => 'O CPF é obrigatório.',
             'cpf.size' => 'O CPF deve conter exatamente 11 dígitos.',
             'cpf.unique' => 'Este CPF já está cadastrado para este usuário.',
+            'telefone_1.required' => 'O Telefone 1 é obrigatório.',
+            'telefone_2.required' => 'O Telefone 2 é obrigatório.',
+            'telefone_3.required' => 'O Telefone 3 é obrigatório.',
+            'localizacoes.min' => 'Informe pelo menos 3 localizações.',
         ]);
     }
 
-    private function normalizarCpf(mixed $cpf): ?string
+    private function somenteDigitos(mixed $valor): ?string
     {
-        if ($cpf === null) {
+        if ($valor === null) {
             return null;
         }
 
-        $digitos = preg_replace('/\D+/', '', (string)$cpf);
+        $digitos = preg_replace('/\D+/', '', (string) $valor);
 
         return $digitos === '' ? null : $digitos;
     }
 
     private function isCpfDuplicado(QueryException $e): bool
     {
-        $code =$e->errorInfo[1] ?? null;
-        $sqlState =$e->errorInfo[0] ?? null;
+        $code = $e->errorInfo[1] ?? null;
+        $sqlState = $e->errorInfo[0] ?? null;
 
         return in_array($code, [1062], true)
             || in_array($sqlState, ['23000', '23505'], true);
@@ -236,34 +232,5 @@ class ClienteController extends Controller
                 'cpf' => [$mensagem],
             ],
         ], 422);
-    }
-
-    private function removerDocumentosEnviados(Request $request, array$dados): void
-    {
-        foreach (self::CAMPOS_DOCUMENTOS as $campo) {
-            if ($request->hasFile($campo) && !empty($dados[$campo])) {
-                Storage::disk('public')->delete($dados[$campo]);
-            }
-        }
-    }
-
-    private function uploadDocumentos(
-        Request $request,
-        array $dados,
-        ?Cliente $cliente = null
-    ) {
-        foreach (self::CAMPOS_DOCUMENTOS as $campo) {
-            if ($request->hasFile($campo)) {
-                if ($cliente && $cliente->$campo) {
-                    Storage::disk('public')->delete($cliente->$campo);
-                }
-
-                $dados[$campo] =$request
-                    ->file($campo)
-                    ->store('clientes/documentos', 'public');
-            }
-        }
-
-        return $dados;
     }
 }

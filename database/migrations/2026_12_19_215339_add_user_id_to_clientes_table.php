@@ -8,19 +8,23 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::table('clientes', function (Blueprint $table) {
-            $table->foreignId('user_id')
-                ->nullable() // troque para obrigatório após popular registros antigos
-                ->after('id')
-                ->constrained('users')
-                ->cascadeOnDelete();
-        });
+        if (!Schema::hasColumn('clientes', 'user_id')) {
+            Schema::table('clientes', function (Blueprint $table) {
+                $table->foreignId('user_id')
+                    ->nullable()
+                    ->after('id')
+                    ->constrained('users')
+                    ->cascadeOnDelete();
+            });
+        }
     }
 
     public function down(): void
     {
-        Schema::table('clientes', function (Blueprint $table) {
-            $table->dropConstrainedForeignId('user_id');
-        });
+        if (Schema::hasColumn('clientes', 'user_id')) {
+            Schema::table('clientes', function (Blueprint $table) {
+                $table->dropConstrainedForeignId('user_id');
+            });
+        }
     }
 };

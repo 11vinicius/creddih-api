@@ -8,102 +8,60 @@ return new class extends Migration
 {
     public function up(): void
     {
+        Schema::dropIfExists('clientes');
+
         Schema::create('clientes', function (Blueprint $table) {
-
             $table->id();
-
-            // =====================================
-            // 1. DADOS PESSOAIS
-            // =====================================
-
-            $table->string('nome_completo');
-            $table->string('email')->nullable();
-            $table->string('cpf', 14)->nullable()->unique();
-            $table->string('rg', 20)->nullable();
-            $table->date('data_emissao_rg')->nullable();
-            $table->string('orgao_expedidor')->nullable();
-
-            $table->string('sexo')->nullable();
-            $table->string('estado_civil')->nullable();
-            $table->date('data_nascimento')->nullable();
-
-            $table->string('telefone_1', 20)->nullable();
-            $table->string('telefone_2', 20)->nullable();
-            $table->string('telefone_3', 20)->nullable();
-
-            $table->string('cep', 10)->nullable();
-            $table->string('endereco')->nullable();
-            $table->string('cidade')->nullable();
-            $table->char('estado', 2)->nullable();
-
-            $table->string('nome_pai')->nullable();
-            $table->string('telefone_pai', 20)->nullable();
-
-            $table->string('nome_mae')->nullable();
-            $table->string('telefone_mae', 20)->nullable();
-
-            $table->string('nome_conjuge')->nullable();
-            $table->string('telefone_conjuge', 20)->nullable();
-
-            $table->string('endereco_residencial')->nullable();
-
-            $table->string('nome_referencia_1')->nullable();
-            $table->string('telefone_referencia_1', 20)->nullable();
-
-            $table->string('nome_referencia_2')->nullable();
-            $table->string('telefone_referencia_2', 20)->nullable();
-
+            $table->foreignId('user_id')->constrained('users')->cascadeOnDelete();
             $table->string('status')->default('ativo');
 
+            // Dados Pessoais
+            $table->string('nome_completo');
+            $table->string('tipo_documento', 20)->default('CPF');
+            $table->string('cpf', 11);
+            $table->string('empresa_razao_social')->nullable();
+            $table->string('cnpj_empresa', 14)->nullable();
+            $table->string('inscricao_estadual', 30)->nullable();
+            $table->string('cep_empresa', 8)->nullable();
+            $table->string('telefone_empresa', 20)->nullable();
+            $table->string('email_empresa')->nullable();
+            $table->string('endereco_empresa')->nullable();
+            $table->string('convenio')->nullable();
 
-            // =====================================
-            // 2. DOCUMENTAÇÃO
-            // =====================================
+            // Contatos (Telefone 1..5 com DDI e identificação)
+            $table->string('telefone_1_ddi', 10)->default('+55');
+            $table->string('telefone_1', 20);
+            $table->string('telefone_1_quem', 120)->nullable();
 
-            $table->string('selfie_cliente')->nullable();
-            $table->string('documento_frente')->nullable();
-            $table->string('documento_verso')->nullable();
-            $table->string('comprovante_endereco')->nullable();
-            $table->string('documento_adicional')->nullable();
+            $table->string('telefone_2_ddi', 10)->default('+55');
+            $table->string('telefone_2', 20);
+            $table->string('telefone_2_quem', 120)->nullable();
 
+            $table->string('telefone_3_ddi', 10)->default('+55');
+            $table->string('telefone_3', 20);
+            $table->string('telefone_3_quem', 120)->nullable();
 
-            // =====================================
-            // 3. DADOS PROFISSIONAIS
-            // =====================================
+            $table->string('telefone_4_ddi', 10)->nullable()->default('+55');
+            $table->string('telefone_4', 20)->nullable();
+            $table->string('telefone_4_quem', 120)->nullable();
 
-            $table->string('profissao')->nullable();
+            $table->string('telefone_5_ddi', 10)->nullable()->default('+55');
+            $table->string('telefone_5', 20)->nullable();
+            $table->string('telefone_5_quem', 120)->nullable();
 
-            $table->decimal('renda_mensal', 12, 2)->nullable();
-            $table->decimal('renda_extra', 12, 2)->nullable();
+            // Endereço
+            $table->string('cep', 8)->nullable();
+            $table->char('estado', 2)->nullable();
+            $table->string('cidade', 120)->nullable();
+            $table->string('endereco')->nullable();
 
-            $table->string('tipo_fonte_pagadora')->nullable();
-            $table->string('nome_empregador')->nullable();
-            $table->string('cnpj_empregador', 18)->nullable();
-
-            $table->string('tempo_servico')->nullable();
-
-            $table->string('endereco_empregador')->nullable();
-            $table->string('cidade_empregador')->nullable();
-            $table->char('estado_empregador', 2)->nullable();
-
-            $table->text('observacoes_gerais')->nullable();
-
-
-            // =====================================
-            // 4. HISTÓRICO DE CRÉDITO
-            // =====================================
-
-            // Nenhum campo específico identificado no vídeo.
-            // A estrutura poderá ser adicionada posteriormente.
-
-
-            // =====================================
-            // CONTROLE
-            // =====================================
+            // Localizações (3 obrigatórias, até 5) -> [{"nome": "...", "link_maps": "..."}]
+            $table->json('localizacoes');
 
             $table->timestamps();
             $table->softDeletes();
 
+            $table->unique(['user_id', 'cpf']);
         });
     }
 
