@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Cliente;
 use App\Models\Emprestimo;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -11,13 +12,19 @@ use Illuminate\Validation\Rule;
 
 class EmprestimoController extends Controller
 {
+    private const CLIENTE_RELACOES_TELEFONE = [
+        'telefones',
+        'contatos',
+        'numeros',
+    ];
+
     public function index(Request $request): JsonResponse
     {
         $userId = $request->user()->id;
 
         $query = Emprestimo::query()
             ->whereHas('cliente', fn ($q) => $q->where('user_id', $userId))
-            ->with(['cliente:id,user_id,nome_completo,cpf,telefone_1'])
+            ->with($this->relacoesClienteCompleto())
             ->withCount([
                 'parcelas',
                 'parcelas as parcelas_pagas_count' => fn ($q) => $q->where('status', 'pago'),
@@ -49,6 +56,11 @@ class EmprestimoController extends Controller
             ],
             'valor_principal' => ['required', 'numeric', 'min:0.01'],
             'taxa_juros_mensal' => ['nullable', 'numeric', 'min:0'],
+            'multa_percentual' => ['nullable', 'numeric', 'min:0', 'max:100'],
+            'mora_diaria_percentual' => ['nullable', 'numeric', 'min:0', 'max:100'],
+            'mora_minima' => ['nullable', 'numeric', 'min:0'],
+            'carencia_dias' => ['nullable', 'integer', 'min:0', 'max:365'],
+            'teto_divida' => ['nullable', 'numeric', 'min:0', 'max:100'],
             'quantidade_parcelas' => ['required', 'integer', 'min:1', 'max:120'],
             'periodicidade' => ['required', Rule::in(['semanal', 'quinzenal', 'mensal', 'diario'])],
             'tipo_cobranca_diaria' => [
@@ -84,7 +96,7 @@ class EmprestimoController extends Controller
             ! $isDiario => null,
             $tipoCobrancaDiaria === 'seg_sex' => [1, 2, 3, 4, 5],
             $tipoCobrancaDiaria === 'seg_sab' => [1, 2, 3, 4, 5, 6],
-            $tipoCobrancaDiaria === 'todos' => [1, 2, 3, 4, 5, 6, 7],
+            $tipoCobrancaDiaria === 'todos_os_dias' => [1, 2, 3, 4, 5, 6, 7],
             $tipoCobrancaDiaria === 'personalizado' => array_values(array_unique($validated['dias_cobranca'] ?? [])),
             default => null,
         };
@@ -94,6 +106,11 @@ class EmprestimoController extends Controller
                 'cliente_id' => $validated['cliente_id'],
                 'valor_principal' => $validated['valor_principal'],
                 'taxa_juros_mensal' => $validated['taxa_juros_mensal'] ?? 0,
+                'multa_percentual' => $validated['multa_percentual'] ?? 0,
+                'mora_diaria_percentual' => $validated['mora_diaria_percentual'] ?? 0,
+                'mora_minima' => $validated['mora_minima'] ?? 0,
+                'carencia_dias' => $validated['carencia_dias'] ?? 0,
+                'teto_divida' => $validated['teto_divida'] ?? 0,
                 'quantidade_parcelas' => $validated['quantidade_parcelas'],
                 'periodicidade' => $validated['periodicidade'],
                 'tipo_cobranca_diaria' => $tipoCobrancaDiaria,
@@ -123,7 +140,10 @@ class EmprestimoController extends Controller
 
             $emprestimo->parcelas()->insert($linhasParcelas);
 
-            return $emprestimo->load(['cliente:id,user_id,nome_completo,cpf,telefone_1', 'parcelas']);
+            return $emprestimo->load([
+                ...$this->relacoesClienteCompleto(),
+                'parcelas',
+            ]);
         });
 
         return response()->json([
@@ -138,7 +158,7 @@ class EmprestimoController extends Controller
 
         $emprestimo = Emprestimo::whereHas('cliente', fn ($q) => $q->where('user_id', $userId))
             ->with([
-                'cliente:id,user_id,nome_completo,cpf,telefone_1',
+                ...$this->relacoesClienteCompleto(),
                 'parcelas',
             ])
             ->findOrFail($id);
@@ -154,6 +174,11 @@ class EmprestimoController extends Controller
             ->findOrFail($id);
 
         $validated = $request->validate([
+            'multa_percentual' => ['sometimes', 'numeric', 'min:0', 'max:100'],
+            'mora_diaria_percentual' => ['sometimes', 'numeric', 'min:0', 'max:100'],
+            'mora_minima' => ['sometimes', 'numeric', 'min:0'],
+            'carencia_dias' => ['sometimes', 'integer', 'min:0', 'max:365'],
+            'teto_divida' => ['sometimes', 'numeric', 'min:0', 'max:100'],
             'status' => ['sometimes', Rule::in(['ativo', 'pendente', 'quitado', 'inadimplente'])],
             'observacoes' => ['nullable', 'string'],
         ]);
@@ -162,7 +187,10 @@ class EmprestimoController extends Controller
 
         return response()->json([
             'message' => 'Empréstimo atualizado com sucesso!',
-            'data' => $emprestimo->fresh(['cliente:id,user_id,nome_completo,cpf,telefone_1', 'parcelas']),
+            'data' => $emprestimo->fresh([
+                ...$this->relacoesClienteCompleto(),
+                'parcelas',
+            ]),
         ]);
     }
 
@@ -176,5 +204,19 @@ class EmprestimoController extends Controller
         $emprestimo->delete();
 
         return response()->json(['message' => 'Empréstimo excluído com sucesso!']);
+    }
+
+    private function relacoesClienteCompleto(): array
+    {
+        $clienteModel = new Cliente();
+        $relacoes = ['cliente'];
+
+        foreach (self::CLIENTE_RELACOES_TELEFONE as $relacao) {
+            if (method_exists($clienteModel, $relacao)) {
+                $relacoes[] = "cliente.{$relacao}";
+            }
+        }
+
+        return $relacoes;
     }
 }
