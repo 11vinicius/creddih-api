@@ -210,4 +210,105 @@ class EmprestimoParcelaController extends Controller
             'pagamentos' => $pagamentos,
         ]);
     }
+
+    public function baixarComDesconto(Request $request, EmprestimoParcela $parcela): JsonResponse
+    {
+        if ($parcela->status === 'pago') {
+            return response()->json([
+                'message' => 'Esta parcela já está totalmente paga.',
+            ], 422);
+        }
+
+        $dados = $request->validate([
+            'valor_pago' => ['required', 'numeric', 'min:0.01'],
+            'data_pagamento' => ['nullable', 'date_format:Y-m-d'],
+            'permitir_excedente' => ['nullable', 'boolean'],
+        ]);
+
+        $dataPagamento = $dados['data_pagamento'] ?? now()->format('Y-m-d');
+        $permitirExcedente = (bool) ($dados['permitir_excedente'] ?? false);
+
+        $resultado = DB::transaction(function () use ($parcela, $dados, $dataPagamento, $permitirExcedente) {
+            $parcelaAtual = EmprestimoParcela::query()
+                ->whereKey($parcela->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($parcelaAtual->status === 'pago') {
+                return ['erro' => 'ja_pago'];
+            }
+
+            $valorParcela = (float) $parcelaAtual->valor;
+            $pagoAnterior = (float) $parcelaAtual->valor_pago;
+            $descontoAnterior = (float) ($parcelaAtual->desconto ?? 0);
+
+            $saldoRestante = round(max(0, $valorParcela - $pagoAnterior - $descontoAnterior), 2);
+            $valorRecebido = round((float) $dados['valor_pago'], 2);
+
+            if ($valorRecebido > $saldoRestante + 0.0001 && ! $permitirExcedente) {
+                return [
+                    'erro' => 'excedente',
+                    'saldo_restante' => $saldoRestante,
+                ];
+            }
+
+            $valorAplicado = min($valorRecebido, $saldoRestante);
+            $descontoGerado = round(max(0, $saldoRestante - $valorAplicado), 2);
+            $excedente = round(max(0, $valorRecebido - $saldoRestante), 2);
+
+            $novoValorPago = round($pagoAnterior + $valorAplicado, 2);
+            $novoDesconto = round($descontoAnterior + $descontoGerado, 2);
+
+            $parcelaAtual->update([
+                'valor_pago' => $novoValorPago,
+                'desconto' => $novoDesconto,
+                'data_pagamento' => $dataPagamento,
+                'status' => 'pago',
+            ]);
+
+            // Reutiliza a lógica do empréstimo: se não há mais parcelas pendentes, quita o empréstimo
+            $possuiParcelasPendentes = EmprestimoParcela::query()
+                ->where('emprestimo_id', $parcelaAtual->emprestimo_id)
+                ->where('status', '!=', 'pago')
+                ->lockForUpdate()
+                ->exists();
+
+            $emprestimoQuitado = false;
+            if (! $possuiParcelasPendentes) {
+                $parcelaAtual->emprestimo()->update(['status' => 'quitado']);
+                $emprestimoQuitado = true;
+            }
+
+            return [
+                'erro' => null,
+                'parcela' => $parcelaAtual->fresh()->append('saldo_restante'),
+                'desconto_aplicado' => $descontoGerado,
+                'excedente_nao_aplicado' => $excedente,
+                'emprestimo_quitado' => $emprestimoQuitado,
+            ];
+        });
+
+        if ($resultado['erro'] === 'ja_pago') {
+            return response()->json([
+                'message' => 'Esta parcela já está totalmente paga.',
+            ], 422);
+        }
+
+        if ($resultado['erro'] === 'excedente') {
+            return response()->json([
+                'message' => 'O valor informado é maior que o saldo restante da parcela.',
+                'saldo_restante' => $resultado['saldo_restante'],
+            ], 422);
+        }
+
+        return response()->json([
+            'message' => $resultado['emprestimo_quitado']
+                ? 'Parcela baixada com desconto e empréstimo quitado com sucesso.'
+                : 'Parcela baixada com desconto aplicado ao saldo restante.',
+            'desconto_aplicado' => $resultado['desconto_aplicado'],
+            'excedente_nao_aplicado' => $resultado['excedente_nao_aplicado'],
+            'emprestimo_quitado' => $resultado['emprestimo_quitado'],
+            'data' => $resultado['parcela'],
+        ]);
+    }   
 }
