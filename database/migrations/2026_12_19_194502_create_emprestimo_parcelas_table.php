@@ -18,6 +18,7 @@ return new class extends Migration
             $table->date('vencimento');
             $table->decimal('valor', 12, 2);
             $table->decimal('valor_pago', 12, 2)->default(0);
+            $table->decimal('desconto', 12, 2)->default(0);
             $table->date('data_pagamento')->nullable();
             $table->enum('status', ['pendente', 'pago', 'atrasado', 'parcial'])->default('pendente');
 

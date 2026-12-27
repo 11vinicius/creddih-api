@@ -38,7 +38,8 @@ class EmprestimoParcelaController extends Controller
                 return ['erro' => 'ja_pago'];
             }
 
-            $saldoRestanteAtual = round((float) $parcelaAtual->valor - (float) $parcelaAtual->valor_pago, 2);
+            $descontoAtual = (float) ($parcelaAtual->desconto ?? 0);
+            $saldoRestanteAtual = round(max(0, (float) $parcelaAtual->valor - (float) $parcelaAtual->valor_pago - $descontoAtual), 2);
 
             // Se não informar valor_pago, quita o saldo restante automaticamente
             $valorRecebido = isset($dados['valor_pago'])
@@ -49,10 +50,12 @@ class EmprestimoParcelaController extends Controller
             $excedente = round(max(0, $valorRecebido - $saldoRestanteAtual), 2);
 
             $novoValorPagoAtual = round((float) $parcelaAtual->valor_pago + $valorAplicadoNaAtual, 2);
-            $parcelaQuitada = $novoValorPagoAtual >= (float) $parcelaAtual->valor - 0.0001;
+            $parcelaQuitada = ($novoValorPagoAtual + $descontoAtual) >= (float) $parcelaAtual->valor - 0.0001;
 
             $parcelaAtual->update([
-                'valor_pago' => $parcelaQuitada ? (float) $parcelaAtual->valor : $novoValorPagoAtual,
+                'valor_pago' => $parcelaQuitada
+                    ? round(max(0, (float) $parcelaAtual->valor - $descontoAtual), 2)
+                    : $novoValorPagoAtual,
                 'data_pagamento' => $dataPagamento,
                 'status' => $parcelaQuitada ? 'pago' : 'pendente',
             ]);
@@ -75,17 +78,20 @@ class EmprestimoParcelaController extends Controller
                         break;
                     }
 
-                    $saldoProxima = round((float) $proxima->valor - (float) $proxima->valor_pago, 2);
+                    $descontoProxima = (float) ($proxima->desconto ?? 0);
+                    $saldoProxima = round(max(0, (float) $proxima->valor - (float) $proxima->valor_pago - $descontoProxima), 2);
                     if ($saldoProxima <= 0.0001) {
                         continue;
                     }
 
                     $aplicado = min($excedente, $saldoProxima);
                     $novoPagoProxima = round((float) $proxima->valor_pago + $aplicado, 2);
-                    $proximaQuitada = $novoPagoProxima >= (float) $proxima->valor - 0.0001;
+                    $proximaQuitada = ($novoPagoProxima + $descontoProxima) >= (float) $proxima->valor - 0.0001;
 
                     $proxima->update([
-                        'valor_pago' => $proximaQuitada ? (float) $proxima->valor : $novoPagoProxima,
+                        'valor_pago' => $proximaQuitada
+                            ? round(max(0, (float) $proxima->valor - $descontoProxima), 2)
+                            : $novoPagoProxima,
                         'data_pagamento' => $dataPagamento,
                         'status' => $proximaQuitada ? 'pago' : 'pendente',
                     ]);
@@ -148,7 +154,6 @@ class EmprestimoParcelaController extends Controller
         ]);
     }
 
-
     public function pagamentosDoDia(Request $request): JsonResponse
     {
         $dados = $request->validate([
@@ -182,6 +187,9 @@ class EmprestimoParcelaController extends Controller
                 ?? $cliente?->cnpj
                 ?? $cliente?->documento;
 
+            $desconto = round((float) ($parcela->desconto ?? 0), 2);
+            $saldoRestante = round(max(0, (float) $parcela->valor - (float) $parcela->valor_pago - $desconto), 2);
+
             return [
                 'parcela_id' => $parcela->id,
                 'emprestimo_id' => $parcela->emprestimo_id,
@@ -191,7 +199,8 @@ class EmprestimoParcelaController extends Controller
                     'data_pagamento' => $parcela->data_pagamento,
                     'valor_parcela' => (float) $parcela->valor,
                     'valor_pago' => (float) $parcela->valor_pago,
-                    'saldo_restante' => round(max(0, (float) $parcela->valor - (float) $parcela->valor_pago), 2),
+                    'desconto' => $desconto,
+                    'saldo_restante' => $saldoRestante,
                     'status' => $parcela->status,
                 ],
                 'cliente' => $cliente ? [
@@ -207,6 +216,7 @@ class EmprestimoParcelaController extends Controller
             'data_referencia' => $data,
             'quantidade' => $pagamentos->count(),
             'total_recebido' => round((float) $parcelasPagas->sum('valor_pago'), 2),
+            'total_descontos' => round((float) $parcelasPagas->sum(fn (EmprestimoParcela $p) => (float) ($p->desconto ?? 0)), 2),
             'pagamentos' => $pagamentos,
         ]);
     }
@@ -266,7 +276,6 @@ class EmprestimoParcelaController extends Controller
                 'status' => 'pago',
             ]);
 
-            // Reutiliza a lógica do empréstimo: se não há mais parcelas pendentes, quita o empréstimo
             $possuiParcelasPendentes = EmprestimoParcela::query()
                 ->where('emprestimo_id', $parcelaAtual->emprestimo_id)
                 ->where('status', '!=', 'pago')
@@ -279,9 +288,13 @@ class EmprestimoParcelaController extends Controller
                 $emprestimoQuitado = true;
             }
 
+            $parcelaAtualizada = $parcelaAtual->fresh()->append('saldo_restante');
+
             return [
                 'erro' => null,
-                'parcela' => $parcelaAtual->fresh()->append('saldo_restante'),
+                'parcela' => $parcelaAtualizada,
+                'saldo_restante_anterior' => $saldoRestante,
+                'saldo_restante_apos_baixa' => $parcelaAtualizada->saldo_restante,
                 'desconto_aplicado' => $descontoGerado,
                 'excedente_nao_aplicado' => $excedente,
                 'emprestimo_quitado' => $emprestimoQuitado,
@@ -305,10 +318,12 @@ class EmprestimoParcelaController extends Controller
             'message' => $resultado['emprestimo_quitado']
                 ? 'Parcela baixada com desconto e empréstimo quitado com sucesso.'
                 : 'Parcela baixada com desconto aplicado ao saldo restante.',
+            'saldo_restante_anterior' => $resultado['saldo_restante_anterior'],
+            'saldo_restante_apos_baixa' => $resultado['saldo_restante_apos_baixa'],
             'desconto_aplicado' => $resultado['desconto_aplicado'],
             'excedente_nao_aplicado' => $resultado['excedente_nao_aplicado'],
             'emprestimo_quitado' => $resultado['emprestimo_quitado'],
             'data' => $resultado['parcela'],
         ]);
-    }   
+    }
 }

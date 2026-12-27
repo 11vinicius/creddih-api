@@ -18,6 +18,7 @@ class EmprestimoParcela extends Model
         'vencimento',
         'valor',
         'valor_pago',
+        'desconto',
         'data_pagamento',
         'status',
     ];
@@ -29,6 +30,7 @@ class EmprestimoParcela extends Model
             'vencimento' => 'date:Y-m-d',
             'valor' => 'decimal:2',
             'valor_pago' => 'decimal:2',
+            'desconto' => 'decimal:2',
             'data_pagamento' => 'date:Y-m-d',
         ];
     }
@@ -40,6 +42,8 @@ class EmprestimoParcela extends Model
 
     public function getSaldoRestanteAttribute(): float
     {
-        return max(0, (float) $this->valor - (float) $this->valor_pago);
+        $desconto = (float) ($this->desconto ?? 0);
+
+        return round(max(0, (float) $this->valor - (float) $this->valor_pago - $desconto), 2);
     }
 }

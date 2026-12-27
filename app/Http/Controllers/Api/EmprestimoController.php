@@ -131,6 +131,7 @@ class EmprestimoController extends Controller
                 'vencimento' => $parcela['vencimento'],
                 'valor' => $parcela['valor'],
                 'valor_pago' => 0,
+                'desconto' => 0,
                 'data_pagamento' => null,
                 'status' => 'pendente',
                 'created_at' => $agora,
@@ -141,9 +142,11 @@ class EmprestimoController extends Controller
 
             return $emprestimo->load([
                 ...$this->relacoesClienteCompleto(),
-                'parcelas',
+                'parcelas' => fn ($q) => $q->orderBy('numero'),
             ]);
         });
+
+        $this->prepararEmprestimoParaResposta($emprestimo);
 
         return response()->json([
             'message' => 'Empréstimo e parcelas cadastrados com sucesso!',
@@ -158,9 +161,11 @@ class EmprestimoController extends Controller
         $emprestimo = Emprestimo::whereHas('cliente', fn ($q) => $q->where('user_id', $userId))
             ->with([
                 ...$this->relacoesClienteCompleto(),
-                'parcelas',
+                'parcelas' => fn ($q) => $q->orderBy('numero'),
             ])
             ->findOrFail($id);
+
+        $this->prepararEmprestimoParaResposta($emprestimo);
 
         return response()->json(['data' => $emprestimo]);
     }
@@ -184,12 +189,18 @@ class EmprestimoController extends Controller
 
         $emprestimo->update($validated);
 
+        $emprestimoAtualizado = $emprestimo->fresh([
+            ...$this->relacoesClienteCompleto(),
+            'parcelas' => fn ($q) => $q->orderBy('numero'),
+        ]);
+
+        if ($emprestimoAtualizado) {
+            $this->prepararEmprestimoParaResposta($emprestimoAtualizado);
+        }
+
         return response()->json([
             'message' => 'Empréstimo atualizado com sucesso!',
-            'data' => $emprestimo->fresh([
-                ...$this->relacoesClienteCompleto(),
-                'parcelas',
-            ]),
+            'data' => $emprestimoAtualizado,
         ]);
     }
 
@@ -256,9 +267,12 @@ class EmprestimoController extends Controller
                 ]);
             }
 
-            // 1. Calcula o saldo devedor atual considerando eventuais pagamentos parciais
+            // 1. Calcula o saldo devedor atual considerando pagamentos parciais e descontos
             $saldoEmAberto = round((float) $parcelasEmAberto->sum(
-                fn (EmprestimoParcela $p) => max(0, (float) $p->valor - (float) $p->valor_pago)
+                fn (EmprestimoParcela $p) => max(
+                    0,
+                    (float) $p->valor - (float) $p->valor_pago - (float) ($p->desconto ?? 0)
+                )
             ), 2);
 
             $acrescimo = round((float) ($validated['valor_acrescimo'] ?? 0), 2);
@@ -331,6 +345,7 @@ class EmprestimoController extends Controller
                     'vencimento' => $dataEntrada,
                     'valor' => $entrada,
                     'valor_pago' => $entrada,
+                    'desconto' => 0,
                     'data_pagamento' => $dataEntrada,
                     'status' => 'pago',
                     'created_at' => $agora,
@@ -347,6 +362,7 @@ class EmprestimoController extends Controller
                         'vencimento' => Carbon::parse($item['vencimento'])->format('Y-m-d'),
                         'valor' => round((float) $item['valor'], 2),
                         'valor_pago' => 0,
+                        'desconto' => 0,
                         'data_pagamento' => null,
                         'status' => 'pendente',
                         'created_at' => $agora,
@@ -372,6 +388,7 @@ class EmprestimoController extends Controller
                         'vencimento' => $item['vencimento'],
                         'valor' => $item['valor'],
                         'valor_pago' => 0,
+                        'desconto' => 0,
                         'data_pagamento' => null,
                         'status' => 'pendente',
                         'created_at' => $agora,
@@ -432,11 +449,17 @@ class EmprestimoController extends Controller
 
             $emprestimo->update($dadosUpdate);
 
+            $emprestimoFinal = $emprestimo->fresh([
+                ...$this->relacoesClienteCompleto(),
+                'parcelas' => fn ($q) => $q->orderBy('numero'),
+            ]);
+
+            if ($emprestimoFinal) {
+                $this->prepararEmprestimoParaResposta($emprestimoFinal);
+            }
+
             return [
-                'emprestimo' => $emprestimo->fresh([
-                    ...$this->relacoesClienteCompleto(),
-                    'parcelas',
-                ]),
+                'emprestimo' => $emprestimoFinal,
                 'resumo' => [
                     'parcelas_pagas_mantidas' => $parcelasPagas->count(),
                     'saldo_anterior_aberto' => $saldoEmAberto,
@@ -468,6 +491,18 @@ class EmprestimoController extends Controller
         $emprestimo->delete();
 
         return response()->json(['message' => 'Empréstimo excluído com sucesso!']);
+    }
+
+    private function prepararEmprestimoParaResposta(Emprestimo $emprestimo): Emprestimo
+    {
+        if ($emprestimo->relationLoaded('parcelas')) {
+            $emprestimo->parcelas->each(function (EmprestimoParcela $parcela) {
+                $parcela->setAttribute('desconto', round((float) ($parcela->desconto ?? 0), 2));
+                $parcela->append('saldo_restante');
+            });
+        }
+
+        return $emprestimo;
     }
 
     private function resolverConfiguracaoDiaria(
