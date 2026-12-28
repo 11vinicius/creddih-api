@@ -6,10 +6,19 @@ use App\Http\Controllers\Controller;
 use App\Models\Cliente;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 
 class ClienteController extends Controller
 {
+    private const DOCUMENTOS_CAMPOS = [
+        'comprovante_residencia' => 'comprovante_residencia_path',
+        'selfie' => 'selfie_path',
+        'rg_frente' => 'rg_frente_path',
+        'rg_verso' => 'rg_verso_path',
+    ];
+
     public function index(Request $request)
     {
         $userId = auth('api')->id();
@@ -45,9 +54,21 @@ class ClienteController extends Controller
         $dados['user_id'] = $userId;
         $dados['status'] = $dados['status'] ?? 'ativo';
 
+        $pathsCriados = [];
+
+        foreach (self::DOCUMENTOS_CAMPOS as $inputKey => $colunaPath) {
+            if ($request->hasFile($inputKey)) {
+                $path = $this->salvarDocumento($request->file($inputKey), $userId, $dados['cpf'], $inputKey);
+                $dados[$colunaPath] = $path;
+                $pathsCriados[] = $path;
+            }
+        }
+
         try {
             $cliente = Cliente::create($dados);
         } catch (QueryException $e) {
+            Storage::disk('public')->delete($pathsCriados);
+
             if ($this->isCpfDuplicado($e)) {
                 return $this->respostaCpfDuplicado();
             }
@@ -77,14 +98,35 @@ class ClienteController extends Controller
         $userId = (int) $cliente->user_id;
         $dados = $this->validar($request, $cliente->id, $userId);
 
+        $pathsAntigosParaApagar = [];
+        $pathsNovos = [];
+
+        foreach (self::DOCUMENTOS_CAMPOS as $inputKey => $colunaPath) {
+            if ($request->hasFile($inputKey)) {
+                $novoPath = $this->salvarDocumento($request->file($inputKey), $userId, $dados['cpf'], $inputKey);
+                $dados[$colunaPath] = $novoPath;
+                $pathsNovos[] = $novoPath;
+
+                if ($cliente->{$colunaPath}) {
+                    $pathsAntigosParaApagar[] = $cliente->{$colunaPath};
+                }
+            }
+        }
+
         try {
             $cliente->update($dados);
         } catch (QueryException $e) {
+            Storage::disk('public')->delete($pathsNovos);
+
             if ($this->isCpfDuplicado($e)) {
                 return $this->respostaCpfDuplicado();
             }
 
             throw $e;
+        }
+
+        if ($pathsAntigosParaApagar !== []) {
+            Storage::disk('public')->delete($pathsAntigosParaApagar);
         }
 
         return response()->json([
@@ -102,6 +144,13 @@ class ClienteController extends Controller
         return response()->json([
             'message' => 'Cliente excluído com sucesso!',
         ]);
+    }
+
+    private function salvarDocumento(UploadedFile $arquivo, int $userId, string $cpf, string $tipo): string
+    {
+        $pasta = "clientes/{$userId}/{$cpf}/{$tipo}";
+
+        return $arquivo->store($pasta, 'public');
     }
 
     private function autorizarCliente(Cliente $cliente): void
@@ -191,6 +240,12 @@ class ClienteController extends Controller
             'localizacoes.3.link_maps' => ['nullable', 'url', 'max:500'],
             'localizacoes.4.nome' => ['nullable', 'string', 'max:120'],
             'localizacoes.4.link_maps' => ['nullable', 'url', 'max:500'],
+
+            // Documentos / Imagens
+            'comprovante_residencia' => ['nullable', 'image', 'mimes:jpeg,jpg,png,webp', 'max:5120'],
+            'selfie' => ['nullable', 'image', 'mimes:jpeg,jpg,png,webp', 'max:5120'],
+            'rg_frente' => ['nullable', 'image', 'mimes:jpeg,jpg,png,webp', 'max:5120'],
+            'rg_verso' => ['nullable', 'image', 'mimes:jpeg,jpg,png,webp', 'max:5120'],
         ], [
             'cpf.required' => 'O CPF é obrigatório.',
             'cpf.size' => 'O CPF deve conter exatamente 11 dígitos.',
@@ -199,6 +254,10 @@ class ClienteController extends Controller
             'telefone_2.required' => 'O Telefone 2 é obrigatório.',
             'telefone_3.required' => 'O Telefone 3 é obrigatório.',
             'localizacoes.min' => 'Informe pelo menos 3 localizações.',
+            'comprovante_residencia.image' => 'O comprovante de residência deve ser uma imagem.',
+            'selfie.image' => 'A selfie deve ser uma imagem.',
+            'rg_frente.image' => 'A foto da frente do RG deve ser uma imagem.',
+            'rg_verso.image' => 'A foto do verso do RG deve ser uma imagem.',
         ]);
     }
 

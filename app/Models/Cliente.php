@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Facades\Storage;
 
 class Cliente extends Model
 {
@@ -55,10 +56,23 @@ class Cliente extends Model
 
         // Localizações
         'localizacoes',
+
+        // Documentos / Imagens
+        'comprovante_residencia_path',
+        'selfie_path',
+        'rg_frente_path',
+        'rg_verso_path',
     ];
 
     protected $casts = [
         'localizacoes' => 'array',
+    ];
+
+    protected $appends = [
+        'comprovante_residencia_url',
+        'selfie_url',
+        'rg_frente_url',
+        'rg_verso_url',
     ];
 
     public function emprestimos(): HasMany
@@ -69,5 +83,34 @@ class Cliente extends Model
     public function usuario(): BelongsTo
     {
         return $this->belongsTo(User::class, 'user_id');
+    }
+
+    public function getComprovanteResidenciaUrlAttribute(): ?string
+    {
+        return $this->resolverUrlDocumento($this->comprovante_residencia_path);
+    }
+
+    public function getSelfieUrlAttribute(): ?string
+    {
+        return $this->resolverUrlDocumento($this->selfie_path);
+    }
+
+    public function getRgFrenteUrlAttribute(): ?string
+    {
+        return $this->resolverUrlDocumento($this->rg_frente_path);
+    }
+
+    public function getRgVersoUrlAttribute(): ?string
+    {
+        return $this->resolverUrlDocumento($this->rg_verso_path);
+    }
+
+    private function resolverUrlDocumento(?string $path): ?string
+    {
+        if (! $path) {
+            return null;
+        }
+
+        return Storage::disk('public')->url($path);
     }
 }

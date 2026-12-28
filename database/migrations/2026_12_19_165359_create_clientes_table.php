@@ -58,6 +58,12 @@ return new class extends Migration
             // Localizações (3 obrigatórias, até 5) -> [{"nome": "...", "link_maps": "..."}]
             $table->json('localizacoes');
 
+            // Documentos / Imagens (caminhos no storage)
+            $table->string('comprovante_residencia_path')->nullable();
+            $table->string('selfie_path')->nullable();
+            $table->string('rg_frente_path')->nullable();
+            $table->string('rg_verso_path')->nullable();
+
             $table->timestamps();
             $table->softDeletes();
 
