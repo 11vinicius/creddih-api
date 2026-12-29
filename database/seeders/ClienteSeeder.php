@@ -4,6 +4,7 @@ namespace Database\Seeders;
 
 use App\Models\Cliente;
 use App\Models\User;
+use Faker\Factory as Faker;
 use Illuminate\Database\Seeder;
 
 class ClienteSeeder extends Seeder
@@ -11,35 +12,80 @@ class ClienteSeeder extends Seeder
     public function run(): void
     {
         $userIds = User::pluck('id')->all();
-        $userCount = count($userIds);
 
-        for ($i = 1; $i <= 200; $i++) {
+        if (empty($userIds)) {
+            return;
+        }
+
+        $faker = Faker::create('pt_BR');
+        $faker->seed(20260320);
+
+        $userCount = count($userIds);
+        $cidades = ['Várzea Grande', 'Cuiabá', 'Rondonópolis', 'Sinop', 'Sorriso'];
+        $convenios = ['INSS', 'Prefeitura', 'Estado MT', 'Privado', null];
+
+        for ($i = 1; $i <= 320; $i++) {
             $cpf = $this->gerarCpfValido($i);
+            $userId = $userIds[($i - 1) % $userCount];
+            $cidade = $faker->randomElement($cidades);
+            $temEmpresa = $i % 3 === 0;
+
+            $tel1 = sprintf('(65) 9%04d-%04d', $faker->numberBetween(8100, 9999), $faker->numberBetween(1000, 9999));
+            $tel2 = sprintf('(65) 9%04d-%04d', $faker->numberBetween(8100, 9999), $faker->numberBetween(1000, 9999));
+            $tel3 = sprintf('(65) 9%04d-%04d', $faker->numberBetween(8100, 9999), $faker->numberBetween(1000, 9999));
+
+            $lat1 = number_format($faker->latitude(-15.70, -15.55), 6, '.', '');
+            $lng1 = number_format($faker->longitude(-56.20, -55.95), 6, '.', '');
+            $lat2 = number_format($faker->latitude(-15.70, -15.55), 6, '.', '');
+            $lng2 = number_format($faker->longitude(-56.20, -55.95), 6, '.', '');
+            $lat3 = number_format($faker->latitude(-15.70, -15.55), 6, '.', '');
+            $lng3 = number_format($faker->longitude(-56.20, -55.95), 6, '.', '');
 
             Cliente::firstOrCreate(
-                ['cpf' => $cpf],
                 [
-                    'user_id' => $userCount > 0 ? $userIds[($i - 1) % $userCount] : null,
-                    'nome_completo' => "Cliente Exemplo {$i}",
-                    'email' => "cliente{$i}@exemplo.com.br",
-                    'rg' => (string) (1000000 + $i),
-                    'data_emissao_rg' => '2018-05-10',
-                    'orgao_expedidor' => 'SSP-MT',
-                    'sexo' => $i % 2 === 0 ? 'F' : 'M',
-                    'estado_civil' => $i % 2 === 0 ? 'casado(a)' : 'solteiro(a)',
-                    'data_nascimento' => now()->subYears(20 + ($i % 45))->format('Y-m-d'),
-                    'telefone_1' => sprintf('(65) 99900-%04d', 1000 + $i),
-                    'cep' => '78115-000',
-                    'endereco' => "Rua das Flores, {$i}00",
-                    'cidade' => 'Várzea Grande',
+                    'user_id' => $userId,
+                    'cpf' => $cpf,
+                ],
+                [
+                    'status' => $faker->randomElement(['ativo', 'ativo', 'ativo', 'inativo']),
+                    'nome_completo' => $faker->name(),
+                    'tipo_documento' => 'CPF',
+                    'empresa_razao_social' => $temEmpresa ? $faker->company() : null,
+                    'cnpj_empresa' => $temEmpresa ? $faker->numerify('##############') : null,
+                    'inscricao_estadual' => $temEmpresa ? $faker->numerify('#########') : null,
+                    'cep_empresa' => $temEmpresa ? $faker->numerify('78######') : null,
+                    'telefone_empresa' => $temEmpresa ? sprintf('(65) 3%03d-%04d', $faker->numberBetween(100, 999), $faker->numberBetween(1000, 9999)) : null,
+                    'email_empresa' => $temEmpresa ? $faker->companyEmail() : null,
+                    'endereco_empresa' => $temEmpresa ? $faker->streetAddress() : null,
+                    'convenio' => $faker->randomElement($convenios),
+                    'telefone_1_ddi' => '+55',
+                    'telefone_1' => $tel1,
+                    'telefone_1_quem' => 'Titular',
+                    'telefone_2_ddi' => '+55',
+                    'telefone_2' => $tel2,
+                    'telefone_2_quem' => 'Referência',
+                    'telefone_3_ddi' => '+55',
+                    'telefone_3' => $tel3,
+                    'telefone_3_quem' => 'Contato',
+                    'telefone_4_ddi' => '+55',
+                    'telefone_4' => null,
+                    'telefone_4_quem' => null,
+                    'telefone_5_ddi' => '+55',
+                    'telefone_5' => null,
+                    'telefone_5_quem' => null,
+                    'cep' => $faker->numerify('78######'),
                     'estado' => 'MT',
-                    'status' => 'ativo',
-                    'profissao' => 'Autônomo',
-                    'renda_mensal' => 2800 + ($i * 250),
-                    'tipo_fonte_pagadora' => 'CLT',
-                    'nome_empregador' => 'Empresa Local Ltda',
-                    'cidade_empregador' => 'Cuiabá',
-                    'estado_empregador' => 'MT',
+                    'cidade' => $cidade,
+                    'endereco' => $faker->streetAddress(),
+                    'localizacoes' => [
+                        ['nome' => 'Residência', 'link_maps' => "https://maps.google.com/?q={$lat1},{$lng1}"],
+                        ['nome' => 'Trabalho', 'link_maps' => "https://maps.google.com/?q={$lat2},{$lng2}"],
+                        ['nome' => 'Referência', 'link_maps' => "https://maps.google.com/?q={$lat3},{$lng3}"],
+                    ],
+                    'comprovante_residencia_path' => null,
+                    'selfie_path' => null,
+                    'rg_frente_path' => null,
+                    'rg_verso_path' => null,
                 ]
             );
         }
@@ -50,12 +96,10 @@ class ClienteSeeder extends Seeder
         $base = sprintf('%09d', 100000000 + $seed);
         $digits = array_map('intval', str_split($base));
 
-        // Evita sequências repetidas inválidas
         if (count(array_unique($digits)) === 1) {
             $digits[8] = ($digits[8] + 1) % 10;
         }
 
-        // 1º dígito verificador
         $soma = 0;
         for ($i = 0, $peso = 10; $i < 9; $i++, $peso--) {
             $soma += $digits[$i] * $peso;
@@ -63,7 +107,6 @@ class ClienteSeeder extends Seeder
         $resto = $soma % 11;
         $digits[] = $resto < 2 ? 0 : 11 - $resto;
 
-        // 2º dígito verificador
         $soma = 0;
         for ($i = 0, $peso = 11; $i < 10; $i++, $peso--) {
             $soma += $digits[$i] * $peso;
@@ -71,14 +114,6 @@ class ClienteSeeder extends Seeder
         $resto = $soma % 11;
         $digits[] = $resto < 2 ? 0 : 11 - $resto;
 
-        $cpf = implode('', $digits);
-
-        return sprintf(
-            '%s.%s.%s-%s',
-            substr($cpf, 0, 3),
-            substr($cpf, 3, 3),
-            substr($cpf, 6, 3),
-            substr($cpf, 9, 2)
-        );
+        return implode('', $digits);
     }
 }
