@@ -27,8 +27,9 @@ class EmprestimoParcelaController extends Controller
         ]);
 
         $dataPagamento = $dados['data_pagamento'] ?? now()->format('Y-m-d');
+        $usuarioId = $request->user()?->id;
 
-        $resultado = DB::transaction(function () use ($parcela, $dados, $dataPagamento) {
+        $resultado = DB::transaction(function () use ($parcela, $dados, $dataPagamento, $usuarioId) {
             $parcelaAtual = EmprestimoParcela::query()
                 ->whereKey($parcela->id)
                 ->lockForUpdate()
@@ -58,6 +59,7 @@ class EmprestimoParcelaController extends Controller
                     : $novoValorPagoAtual,
                 'data_pagamento' => $dataPagamento,
                 'status' => $parcelaQuitada ? 'pago' : 'pendente',
+                'baixado_por' => $usuarioId,
             ]);
 
             $parcelasAtualizadas = [$parcelaAtual->fresh()->append('saldo_restante')];
@@ -94,6 +96,7 @@ class EmprestimoParcelaController extends Controller
                             : $novoPagoProxima,
                         'data_pagamento' => $dataPagamento,
                         'status' => $proximaQuitada ? 'pago' : 'pendente',
+                        'baixado_por' => $usuarioId,
                     ]);
 
                     $excedente = round($excedente - $aplicado, 2);
@@ -166,6 +169,7 @@ class EmprestimoParcelaController extends Controller
             ->with([
                 'emprestimo:id,cliente_id,status',
                 'emprestimo.cliente',
+                'baixadoPor:id,name',
             ])
             ->whereDate('data_pagamento', $data)
             ->where('valor_pago', '>', 0)
@@ -176,6 +180,7 @@ class EmprestimoParcelaController extends Controller
         $pagamentos = $parcelasPagas->map(function (EmprestimoParcela $parcela) {
             $emprestimo = $parcela->emprestimo;
             $cliente = $emprestimo?->cliente;
+            $usuarioBaixa = $parcela->baixadoPor;
 
             $nomeCliente = $cliente?->nome
                 ?? $cliente?->nome_completo
@@ -202,6 +207,10 @@ class EmprestimoParcelaController extends Controller
                     'desconto' => $desconto,
                     'saldo_restante' => $saldoRestante,
                     'status' => $parcela->status,
+                    'baixado_por' => $usuarioBaixa ? [
+                        'id' => $usuarioBaixa->id,
+                        'nome' => $usuarioBaixa->name,
+                    ] : null,
                 ],
                 'cliente' => $cliente ? [
                     'id' => $cliente->id,
@@ -237,8 +246,9 @@ class EmprestimoParcelaController extends Controller
 
         $dataPagamento = $dados['data_pagamento'] ?? now()->format('Y-m-d');
         $permitirExcedente = (bool) ($dados['permitir_excedente'] ?? false);
+        $usuarioId = $request->user()?->id;
 
-        $resultado = DB::transaction(function () use ($parcela, $dados, $dataPagamento, $permitirExcedente) {
+        $resultado = DB::transaction(function () use ($parcela, $dados, $dataPagamento, $permitirExcedente, $usuarioId) {
             $parcelaAtual = EmprestimoParcela::query()
                 ->whereKey($parcela->id)
                 ->lockForUpdate()
@@ -274,6 +284,7 @@ class EmprestimoParcelaController extends Controller
                 'desconto' => $novoDesconto,
                 'data_pagamento' => $dataPagamento,
                 'status' => 'pago',
+                'baixado_por' => $usuarioId,
             ]);
 
             $possuiParcelasPendentes = EmprestimoParcela::query()
@@ -326,4 +337,4 @@ class EmprestimoParcelaController extends Controller
             'data' => $resultado['parcela'],
         ]);
     }
-}
+}   

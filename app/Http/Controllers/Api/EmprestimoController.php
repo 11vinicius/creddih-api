@@ -134,6 +134,7 @@ class EmprestimoController extends Controller
                 'desconto' => 0,
                 'data_pagamento' => null,
                 'status' => 'pendente',
+                'baixado_por' => null,
                 'created_at' => $agora,
                 'updated_at' => $agora,
             ], $validated['parcelas']);
@@ -142,7 +143,7 @@ class EmprestimoController extends Controller
 
             return $emprestimo->load([
                 ...$this->relacoesClienteCompleto(),
-                'parcelas' => fn ($q) => $q->orderBy('numero'),
+                'parcelas' => fn ($q) => $q->with('baixadoPor:id,name')->orderBy('numero'),
             ]);
         });
 
@@ -161,7 +162,7 @@ class EmprestimoController extends Controller
         $emprestimo = Emprestimo::whereHas('cliente', fn ($q) => $q->where('user_id', $userId))
             ->with([
                 ...$this->relacoesClienteCompleto(),
-                'parcelas' => fn ($q) => $q->orderBy('numero'),
+                'parcelas' => fn ($q) => $q->with('baixadoPor:id,name')->orderBy('numero'),
             ])
             ->findOrFail($id);
 
@@ -191,7 +192,7 @@ class EmprestimoController extends Controller
 
         $emprestimoAtualizado = $emprestimo->fresh([
             ...$this->relacoesClienteCompleto(),
-            'parcelas' => fn ($q) => $q->orderBy('numero'),
+            'parcelas' => fn ($q) => $q->with('baixadoPor:id,name')->orderBy('numero'),
         ]);
 
         if ($emprestimoAtualizado) {
@@ -348,6 +349,7 @@ class EmprestimoController extends Controller
                     'desconto' => 0,
                     'data_pagamento' => $dataEntrada,
                     'status' => 'pago',
+                    'baixado_por' => $userId,
                     'created_at' => $agora,
                     'updated_at' => $agora,
                 ];
@@ -365,6 +367,7 @@ class EmprestimoController extends Controller
                         'desconto' => 0,
                         'data_pagamento' => null,
                         'status' => 'pendente',
+                        'baixado_por' => null,
                         'created_at' => $agora,
                         'updated_at' => $agora,
                     ];
@@ -391,6 +394,7 @@ class EmprestimoController extends Controller
                         'desconto' => 0,
                         'data_pagamento' => null,
                         'status' => 'pendente',
+                        'baixado_por' => null,
                         'created_at' => $agora,
                         'updated_at' => $agora,
                     ];
@@ -451,7 +455,7 @@ class EmprestimoController extends Controller
 
             $emprestimoFinal = $emprestimo->fresh([
                 ...$this->relacoesClienteCompleto(),
-                'parcelas' => fn ($q) => $q->orderBy('numero'),
+                'parcelas' => fn ($q) => $q->with('baixadoPor:id,name')->orderBy('numero'),
             ]);
 
             if ($emprestimoFinal) {

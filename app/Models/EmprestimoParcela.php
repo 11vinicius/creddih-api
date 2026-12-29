@@ -21,6 +21,7 @@ class EmprestimoParcela extends Model
         'desconto',
         'data_pagamento',
         'status',
+        'baixado_por',
     ];
 
     protected function casts(): array
@@ -38,6 +39,11 @@ class EmprestimoParcela extends Model
     public function emprestimo(): BelongsTo
     {
         return $this->belongsTo(Emprestimo::class, 'emprestimo_id');
+    }
+
+    public function baixadoPor(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'baixado_por');
     }
 
     public function getSaldoRestanteAttribute(): float

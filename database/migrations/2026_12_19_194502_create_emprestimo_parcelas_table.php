@@ -22,6 +22,11 @@ return new class extends Migration
             $table->date('data_pagamento')->nullable();
             $table->enum('status', ['pendente', 'pago', 'atrasado', 'parcial'])->default('pendente');
 
+            $table->foreignId('baixado_por')
+                ->nullable()
+                ->constrained('users')
+                ->nullOnDelete();
+
             $table->timestamps();
 
             $table->unique(['emprestimo_id', 'numero']);
