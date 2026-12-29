@@ -11,9 +11,9 @@ class DatabaseSeeder extends Seeder
         $this->call([
             // UserSeeder::class,
             AdminUserSeeder::class,
-            // ClienteSeeder::class,
-            // EmprestimoSeeder::class,
-            // EmprestimoParcelaSeeder::class,
+            ClienteSeeder::class,
+            EmprestimoSeeder::class,
+            EmprestimoParcelaSeeder::class,
         ]);
     }
 }

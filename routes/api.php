@@ -53,6 +53,8 @@ Route::middleware('auth:api')->group(function () {
         [EmprestimoParcelaController::class, 'baixarComDesconto']
     );
 
+    Route::get('parcelas', [EmprestimoParcelaController::class, 'index']);
+
     Route::apiResource('user-contacts', UserContactController::class)
     ->parameters(['user-contacts' => 'contact']);
 });

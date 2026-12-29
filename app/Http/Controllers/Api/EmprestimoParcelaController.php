@@ -10,6 +10,42 @@ use Illuminate\Support\Facades\DB;
 
 class EmprestimoParcelaController extends Controller
 {
+    public function index(Request $request): JsonResponse
+    {
+        $usuario = $request->user();
+
+        $dados = $request->validate([
+            'status' => ['nullable', 'in:pendente,pago,atrasado'],
+            'emprestimo_id' => ['nullable', 'integer', 'exists:emprestimos,id'],
+            'vencimento_inicio' => ['nullable', 'date_format:Y-m-d'],
+            'vencimento_fim' => ['nullable', 'date_format:Y-m-d'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+        ]);
+
+        $query = EmprestimoParcela::query()
+            ->with([
+                'emprestimo:id,cliente_id,status,valor_total',
+                'emprestimo.cliente',
+            ])
+            ->whereHas('emprestimo.cliente', function ($q) use ($usuario) {
+                $q->where('user_id', $usuario->id);
+            })
+            ->when(! empty($dados['status']), fn ($q) => $q->where('status', $dados['status']))
+            ->when(! empty($dados['emprestimo_id']), fn ($q) => $q->where('emprestimo_id', $dados['emprestimo_id']))
+            ->when(! empty($dados['vencimento_inicio']), fn ($q) => $q->whereDate('vencimento', '>=', $dados['vencimento_inicio']))
+            ->when(! empty($dados['vencimento_fim']), fn ($q) => $q->whereDate('vencimento', '<=', $dados['vencimento_fim']))
+            ->orderBy('vencimento')
+            ->orderBy('id');
+
+        $perPage = $dados['per_page'] ?? 15;
+        $parcelas = $query->paginate($perPage);
+
+        $parcelas->getCollection()->transform(function (EmprestimoParcela $parcela) {
+            return $parcela->append('saldo_restante');
+        });
+
+        return response()->json($parcelas);
+    }
     /**
      * Dar baixa (total, parcial ou com excedente aplicado nas próximas parcelas).
      */
