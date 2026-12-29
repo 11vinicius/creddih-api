@@ -20,8 +20,6 @@ return new class extends Migration
             $table->string('name');
             $table->string('email')->unique();
             $table->string('cpf', 14)->nullable()->unique();
-            $table->string('chave_pix')->nullable();
-            $table->string('whatsapp', 20)->nullable();
             $table->timestamp('email_verified_at')->nullable();
             $table->string('password');
             $table->boolean('ativo')->default(true);

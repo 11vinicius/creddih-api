@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\EmprestimoParcelaController;
 use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\GerenteController;
 use App\Http\Controllers\Api\ClienteLinkController;
+use App\Http\Controllers\Api\UserContactController;
 
 
 
@@ -47,11 +48,13 @@ Route::middleware('auth:api')->group(function () {
     Route::get('/dashboard', [DashboardController::class, 'index']);
     Route::apiResource('gerentes', GerenteController::class);
     Route::post('/emprestimos/{id}/reparcelar', [EmprestimoController::class, 'reparcelar']);
-
     Route::post(
         '/parcelas/{parcela}/baixar-com-desconto',
         [EmprestimoParcelaController::class, 'baixarComDesconto']
     );
+
+    Route::apiResource('user-contacts', UserContactController::class)
+    ->parameters(['user-contacts' => 'contact']);
 });
 
 
