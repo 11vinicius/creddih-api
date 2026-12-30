@@ -8,6 +8,7 @@ use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\GerenteController;
 use App\Http\Controllers\Api\ClienteLinkController;
 use App\Http\Controllers\Api\UserContactController;
+use App\Http\Controllers\Api\UserPixKeyController;
 
 
 
@@ -55,8 +56,11 @@ Route::middleware('auth:api')->group(function () {
 
     Route::get('parcelas', [EmprestimoParcelaController::class, 'index']);
 
-    Route::apiResource('user-contacts', UserContactController::class)
-    ->parameters(['user-contacts' => 'contact']);
+  Route::apiResource('user-contacts', UserContactController::class)
+        ->parameters(['user-contacts' => 'contact']);
+
+    Route::apiResource('pix-keys', UserPixKeyController::class)
+        ->parameters(['pix-keys' => 'pixKey']);
 });
 
 

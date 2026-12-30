@@ -17,10 +17,10 @@ class UserContactController extends Controller
             ->where('user_id', $userId)
             ->with('user:id,name,email,cpf')
             ->when($request->filled('search'), function ($query) use ($request) {
-                $term = $request->string('search');
+                $term = (string) $request->string('search');
                 $query->where(function ($q) use ($term) {
-                    $q->where('chave_pix', 'like', "%{$term}%")
-                        ->orWhere('whatsapp', 'like', "%{$term}%");
+                    $q->where('whatsapp', 'ilike', "%{$term}%")
+                        ->orWhere('whatsapp_instance', 'ilike', "%{$term}%");
                 });
             })
             ->latest()
@@ -34,25 +34,20 @@ class UserContactController extends Controller
         $user = $request->user();
 
         $validated = $request->validate([
-            'chave_pix' => ['nullable', 'string', 'max:255'],
             'whatsapp' => ['nullable', 'string', 'max:20', 'regex:/^[0-9+\-\s()]+$/'],
+            'whatsapp_instance' => ['nullable', 'string', 'max:100'],
         ]);
 
-        if (UserContact::where('user_id', $user->id)->exists()) {
-            return response()->json([
-                'message' => 'Este número já está cadastrados.',
-            ], 409);
-        }
-
         $contact = UserContact::create([
-            ...$validated,
             'user_id' => $user->id,
+            'whatsapp' => $validated['whatsapp'] ?? null,
+            'whatsapp_instance' => $validated['whatsapp_instance'] ?? null,
         ]);
 
         $contact->load('user:id,name,email');
 
         return response()->json([
-            'message' => 'Contato e chave Pix cadastrados com sucesso.',
+            'message' => 'Contacto e instância WhatsApp registados com sucesso.',
             'data' => $contact,
         ], 201);
     }
@@ -70,15 +65,21 @@ class UserContactController extends Controller
         $this->ensureOwner($request, $contact);
 
         $validated = $request->validate([
-            'chave_pix' => ['nullable', 'string', 'max:255'],
             'whatsapp' => ['nullable', 'string', 'max:20', 'regex:/^[0-9+\-\s()]+$/'],
+            'whatsapp_instance' => ['nullable', 'string', 'max:100'],
         ]);
 
-        $contact->update($validated);
+        $contact->update([
+            'whatsapp' => array_key_exists('whatsapp', $validated) ? $validated['whatsapp'] : $contact->whatsapp,
+            'whatsapp_instance' => array_key_exists('whatsapp_instance', $validated)
+                ? $validated['whatsapp_instance']
+                : $contact->whatsapp_instance,
+        ]);
+
         $contact->load('user:id,name,email');
 
         return response()->json([
-            'message' => 'Contato e chave Pix atualizados com sucesso.',
+            'message' => 'Contacto atualizado com sucesso.',
             'data' => $contact,
         ]);
     }
@@ -89,7 +90,7 @@ class UserContactController extends Controller
         $contact->delete();
 
         return response()->json([
-            'message' => 'Contato removido com sucesso.',
+            'message' => 'Contacto removido com sucesso.',
         ]);
     }
 

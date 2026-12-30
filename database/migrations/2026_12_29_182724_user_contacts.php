@@ -6,26 +6,20 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
-    /**
-     * Run the migrations.
-     */
     public function up(): void
     {
         Schema::create('user_contacts', function (Blueprint $table) {
             $table->id();
             $table->foreignId('user_id')
-                ->unique()
                 ->constrained('users')
-                ->cascadeOnDelete();
-            $table->string('chave_pix')->nullable();
+                ->cascadeOnDelete()
+                ->index();
             $table->string('whatsapp', 20)->nullable();
+            $table->string('whatsapp_instance', 100)->nullable()->index();
             $table->timestamps();
         });
     }
 
-    /**
-     * Reverse the migrations.
-     */
     public function down(): void
     {
         Schema::dropIfExists('user_contacts');
