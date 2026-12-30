@@ -9,6 +9,8 @@ use App\Http\Controllers\Api\GerenteController;
 use App\Http\Controllers\Api\ClienteLinkController;
 use App\Http\Controllers\Api\UserContactController;
 use App\Http\Controllers\Api\UserPixKeyController;
+        use App\Http\Controllers\Api\LineController;
+
 
 
 
@@ -61,6 +63,15 @@ Route::middleware('auth:api')->group(function () {
 
     Route::apiResource('pix-keys', UserPixKeyController::class)
         ->parameters(['pix-keys' => 'pixKey']);
+
+
+
+Route::get('/lines', [LineController::class, 'index']);
+Route::post('/lines', [LineController::class, 'store']);
+Route::get('/lines/{line}', [LineController::class, 'show']);
+Route::post('/lines/{line}/connect', [LineController::class, 'connect']);
+Route::get('/lines/{line}/status', [LineController::class, 'status']);
+Route::delete('/lines/{line}', [LineController::class, 'destroy']);
 });
 
 
