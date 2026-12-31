@@ -9,10 +9,8 @@ use App\Http\Controllers\Api\GerenteController;
 use App\Http\Controllers\Api\ClienteLinkController;
 use App\Http\Controllers\Api\UserContactController;
 use App\Http\Controllers\Api\UserPixKeyController;
-        use App\Http\Controllers\Api\LineController;
-
-
-
+use App\Http\Controllers\Api\LineController;
+use App\Http\Controllers\Api\WhatsAppAutomacaoController;
 
 use Illuminate\Support\Facades\Route;
 
@@ -58,22 +56,26 @@ Route::middleware('auth:api')->group(function () {
 
     Route::get('parcelas', [EmprestimoParcelaController::class, 'index']);
 
-  Route::apiResource('user-contacts', UserContactController::class)
+    Route::apiResource('user-contacts', UserContactController::class)
         ->parameters(['user-contacts' => 'contact']);
 
     Route::apiResource('pix-keys', UserPixKeyController::class)
         ->parameters(['pix-keys' => 'pixKey']);
 
+    Route::get('/lines', [LineController::class, 'index']);
+    Route::post('/lines', [LineController::class, 'store']);
+    Route::get('/lines/data', [LineController::class, 'listData']);
+    Route::get('/lines/{line}', [LineController::class, 'show']);
+    Route::post('/lines/{line}/connect', [LineController::class, 'connect']);
+    Route::post('/lines/{line}/logout', [LineController::class, 'logout']);
+    Route::get('/lines/{line}/status', [LineController::class, 'status']);
+    Route::delete('/lines/{line}', [LineController::class, 'destroy']);
 
-
-Route::get('/lines', [LineController::class, 'index']);
-Route::post('/lines', [LineController::class, 'store']);
-Route::get('/lines/{line}', [LineController::class, 'show']);
-Route::post('/lines/{line}/connect', [LineController::class, 'connect']);
-Route::get('/lines/{line}/status', [LineController::class, 'status']);
-Route::delete('/lines/{line}', [LineController::class, 'destroy']);
+    Route::prefix('whatsapp/automacao')->group(function () {
+        Route::post('/disparar', [WhatsAppAutomacaoController::class, 'disparar']);
+        Route::get('/logs', [WhatsAppAutomacaoController::class, 'logs']);
+    });
 });
-
 
 Route::middleware('throttle:30,1')->group(function () {
     Route::get('/cadastro-cliente/{token}', [ClienteLinkController::class, 'validar']);

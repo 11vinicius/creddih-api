@@ -1,4 +1,5 @@
 const fs = require("fs");
+const path = require("path");
 const http = require("http");
 const qrcode = require("qrcode");
 const qrcodeTerminal = require("qrcode-terminal");
@@ -6,22 +7,44 @@ const { Client, LocalAuth } = require("whatsapp-web.js");
 
 const PORT = Number(process.env.WA_SERVICE_PORT || 3001);
 const HOST = process.env.WA_SERVICE_HOST || "127.0.0.1";
+const AUTH_DATA_PATH =
+  process.env.WWEBJS_AUTH_PATH || path.join(process.cwd(), ".wwebjs_auth");
 
-const TEMPO_RESET = 1000 * 60 * 10; // 10 minutos
 const delay = (ms) => new Promise((res) => setTimeout(res, ms));
 
-// sessionKey -> { key, client, status, qr, qrDataUrl, error, starting, atendidos: Map }
+// sessionKey -> { key, client, status, qr, qrDataUrl, error, starting, readyAt }
 const sessions = new Map();
 
 function resolveChromeExecutable() {
   if (process.env.CHROME_PATH && fs.existsSync(process.env.CHROME_PATH)) {
     return process.env.CHROME_PATH;
   }
-  const macChrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+  const macChrome =
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
   if (process.platform === "darwin" && fs.existsSync(macChrome)) {
     return macChrome;
   }
   return undefined;
+}
+
+function clearSessionAuthDir(sessionKey) {
+  const candidates = [
+    path.join(AUTH_DATA_PATH, `session-${sessionKey}`),
+    path.join(AUTH_DATA_PATH, sessionKey),
+  ];
+
+  for (const dir of candidates) {
+    try {
+      if (fs.existsSync(dir)) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    } catch (err) {
+      console.warn(
+        `⚠️ [${sessionKey}] Falha ao limpar auth em ${dir}:`,
+        err.message
+      );
+    }
+  }
 }
 
 function attachClientEvents(record, client) {
@@ -46,6 +69,7 @@ function attachClientEvents(record, client) {
     record.qrDataUrl = null;
     record.error = null;
     record.starting = false;
+    record.readyAt = Math.floor(Date.now() / 1000);
     console.log(`✅ [${sessionKey}] WhatsApp conectado!`);
   });
 
@@ -66,143 +90,23 @@ function attachClientEvents(record, client) {
     record.qr = null;
     record.qrDataUrl = null;
     record.starting = false;
+    record.readyAt = 0;
     record.error = String(reason || "Desconectado");
     console.log(`⚠️ [${sessionKey}] Desconectado:`, reason);
   });
 
-  client.on("message", async (msg) => {
-    try {
-      if (
-        msg.fromMe ||
-        msg.from === "status@broadcast" ||
-        msg.from.endsWith("@g.us")
-      ) {
-        return;
-      }
-
-      const chat = await msg.getChat();
-      const contact = await msg.getContact();
-      const numeroRaw = msg.from;
-      const nomeContato = contact.pushname || contact.name || "Cliente";
-      const celular = contact.number || numeroRaw.replace(/\D/g, "");
-      const chaveAtendimento = celular || numeroRaw;
-
-      const texto = (msg.body || "").trim().toLowerCase();
-      const agora = Date.now();
-      const ultimo = record.atendidos.get(chaveAtendimento);
-      const primeiraInteracao = !ultimo || agora - ultimo > TEMPO_RESET;
-
-      const typing = async (tempo = 1500) => {
-        await chat.sendStateTyping();
-        await delay(tempo);
-      };
-
-      const data = new Date();
-      const hora = data.getHours();
-      const minuto = data.getMinutes();
-      const aberto =
-        (hora === 18 && minuto >= 30) || (hora > 18 && hora <= 23);
-
-      // Fora do horário
-      if (!aberto && primeiraInteracao) {
-        record.atendidos.set(chaveAtendimento, agora);
-        await typing();
-        await client.sendMessage(
-          numeroRaw,
-          `
-🍕 *JET PIZZA DELIVERY*
-
-😄 Olá, *${nomeContato}*!
-
-No momento estamos fechados.
-
-🕐 Abrimos às *18:30*.
-
-🔥 Já já estaremos com pizzas quentinhas!
-
-👉 Enquanto isso, acompanha a gente no Instagram:
-https://www.instagram.com/_viniciuslemes/
-
-👀 Postamos promoções e novidades por lá!
-
-Segura a fome aí 😅🍕
-          `.trim()
-        );
-        return;
-      }
-
-      // Mensagem inicial dentro do horário
-      if (
-        /^(menu|oi|olá|ola|bom dia|boa tarde|boa noite)$/i.test(texto) &&
-        primeiraInteracao
-      ) {
-        record.atendidos.set(chaveAtendimento, agora);
-        await typing();
-
-        let saudacao = "Olá";
-        if (hora >= 5 && hora < 12) saudacao = "Bom dia";
-        else if (hora < 18) saudacao = "Boa tarde";
-        else saudacao = "Boa noite";
-
-        await client.sendMessage(
-          numeroRaw,
-          `
-🍕 *JET PIZZA DELIVERY*
-
-${saudacao}, *${nomeContato}*! 👋
-
-😄 Bem-vindo!
-
-🔥 Pizzas quentinhas
-🧀 Recheio caprichado
-🚀 Entrega rápida
-
-📋 Cardápio:
-👉 https://jetpizzadelivery.com.br/
-
-💥 Fica de olho no status 👀
-
-Se quiser pedir, só mandar aqui 😉
-          `.trim()
-        );
-        return;
-      }
-
-      // Confirmação de pedido (sem persistência/fila)
-      if (texto.includes("total") && texto.includes("pedido")) {
-        await typing();
-
-        await client.sendMessage(
-          numeroRaw,
-          `
-🧾 *PEDIDO CONFIRMADO!*
-
-🍕 Perfeito, *${nomeContato}*! Seu pedido foi recebido com sucesso!
-
-🚀 Já estamos preparando tudo com muito capricho
-🔥 Sua pizza sai quentinha direto do forno
-
-⏱ *Tempo médio de preparo e entrega: 60 a 90 minutos*
-
-🙏 Obrigado pela preferência!
-
-📲 Aproveita e segue a gente no Instagram pra não perder promoções:
-👉 https://www.instagram.com/_viniciuslemes/
-
-💥 Sempre postamos ofertas exclusivas por lá 👀
-          `.trim()
-        );
-      }
-    } catch (err) {
-      console.error(`❌ [${sessionKey}] Erro no processamento da mensagem:`, err);
-    }
+  client.on("message", async () => {
+    // Sem resposta automática: envios ocorrem apenas via POST /sessions/:sessionKey/send
   });
 }
 
 function buildClient(sessionKey) {
   const executablePath = resolveChromeExecutable();
   return new Client({
-    authStrategy: new LocalAuth({ clientId: sessionKey }),
+    authStrategy: new LocalAuth({
+      clientId: sessionKey,
+      dataPath: AUTH_DATA_PATH,
+    }),
     authTimeoutMs: 120000,
     qrMaxRetries: 5,
     webVersionCache: {
@@ -235,7 +139,7 @@ function createSessionRecord(sessionKey) {
     qrDataUrl: null,
     error: null,
     starting: false,
-    atendidos: new Map(),
+    readyAt: 0,
   };
 
   const client = buildClient(sessionKey);
@@ -279,7 +183,6 @@ async function ensureSessionConnected(sessionKey) {
     });
   }
 
-  // Aguarda brevemente o primeiro QR ou conexão (até ~6s) para responder já com QR se disponível
   const deadline = Date.now() + 6000;
   while (Date.now() < deadline) {
     if (record.status === "connected" || record.qrDataUrl || record.error) {
@@ -302,13 +205,17 @@ function serializeSession(record) {
 }
 
 function sendJson(res, statusCode, payload) {
-  res.writeHead(statusCode, { "Content-Type": "application/json; charset=utf-8" });
+  res.writeHead(statusCode, {
+    "Content-Type": "application/json; charset=utf-8",
+  });
   res.end(JSON.stringify(payload));
 }
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || "/", `http://${HOST}:${PORT}`);
-  const match = url.pathname.match(/^\/sessions\/([^/]+)\/(connect|status|logout)$/);
+  const match = url.pathname.match(
+    /^\/sessions\/([^/]+)\/(connect|status|logout|send)$/
+  );
 
   if (!match) {
     sendJson(res, 404, { error: "Rota não encontrada no wa-service." });
@@ -350,24 +257,74 @@ const server = http.createServer(async (req, res) => {
       } catch (_) {}
     }
     sessions.delete(sessionKey);
+    clearSessionAuthDir(sessionKey);
     sendJson(res, 200, { session_key: sessionKey, status: "disconnected" });
+    return;
+  }
+
+  if (action === "send" && req.method === "POST") {
+    const expectedToken = process.env.WA_SERVICE_TOKEN;
+    if (expectedToken && req.headers["x-wa-token"] !== expectedToken) {
+      sendJson(res, 401, { error: "UNAUTHORIZED" });
+      return;
+    }
+
+    const record = sessions.get(sessionKey);
+    if (!record || record.status !== "connected" || !record.client) {
+      sendJson(res, 409, {
+        error: "SESSION_NOT_CONNECTED",
+        status: record?.status || "disconnected",
+      });
+      return;
+    }
+
+    let rawBody = "";
+    for await (const chunk of req) rawBody += chunk;
+
+    let payload = {};
+    try {
+      payload = JSON.parse(rawBody || "{}");
+    } catch (_) {
+      sendJson(res, 400, { error: "INVALID_JSON" });
+      return;
+    }
+
+    const digits = String(payload.phone || "").replace(/\D/g, "");
+    const normalized = digits.startsWith("55") ? digits : `55${digits}`;
+    const message = String(payload.message || "").trim();
+
+    if (!digits || !message) {
+      sendJson(res, 422, { error: "PHONE_AND_MESSAGE_REQUIRED" });
+      return;
+    }
+
+    try {
+      const numberId = await record.client.getNumberId(normalized);
+      if (!numberId?._serialized) {
+        sendJson(res, 422, { error: "INVALID_WHATSAPP_NUMBER" });
+        return;
+      }
+
+      const sent = await record.client.sendMessage(
+        numberId._serialized,
+        message
+      );
+      sendJson(res, 200, {
+        ok: true,
+        message_id: sent?.id?._serialized || null,
+        chat_id: numberId._serialized,
+      });
+    } catch (err) {
+      sendJson(res, 502, {
+        error: "SEND_FAILED",
+        detail: err?.message || "Falha ao enviar mensagem",
+      });
+    }
     return;
   }
 
   sendJson(res, 405, { error: "Método não permitido." });
 });
-
-// Limpeza periódica de entradas antigas no Map de atendidos
-setInterval(() => {
-  const agora = Date.now();
-  for (const record of sessions.values()) {
-    for (const [chave, ts] of record.atendidos.entries()) {
-      if (agora - ts > TEMPO_RESET * 2) {
-        record.atendidos.delete(chave);
-      }
-    }
-  }
-}, 1000 * 60 * 5);
 
 async function shutdown() {
   for (const record of sessions.values()) {

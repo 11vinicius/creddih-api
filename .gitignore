@@ -25,3 +25,10 @@ _ide_helper.php
 Homestead.json
 Homestead.yaml
 Thumbs.db
+wa-service/.wwebjs_auth/
+wa-service/.wwebjs_cache/
+wa-service/node_modules/
+wa-service/*.log
+wa-service/.wwebjs_auth/
+**/.wwebjs_auth/
+wa-service/.wwebjs_cache/
