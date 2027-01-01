@@ -3,12 +3,16 @@
 namespace App\Console\Commands;
 
 use App\Jobs\SendWhatsAppInstallmentJob;
+use App\Models\EmprestimoParcela;
+use App\Models\UserPixKey;
 use App\Models\WhatsappAutomation;
 use App\Models\WhatsappDispatchLog;
 use App\Services\MessageTemplateRenderer;
 use Carbon\Carbon;
+use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 class DispatchInstallmentSchedulesCommand extends Command
 {
@@ -26,6 +30,19 @@ class DispatchInstallmentSchedulesCommand extends Command
         }
 
         $automations = $query->get();
+        if ($automations->isEmpty()) {
+            return self::SUCCESS;
+        }
+
+        $userIds = $automations->pluck('user_id')->filter()->unique()->values();
+        $pixByUser = UserPixKey::query()
+            ->whereIn('user_id', $userIds)
+            ->whereNotNull('chave_pix')
+            ->where('chave_pix', '!=', '')
+            ->orderByDesc('id')
+            ->get()
+            ->groupBy('user_id')
+            ->map(fn ($rows) => $rows->first());
 
         foreach ($automations as $automation) {
             $line = $automation->line;
@@ -42,6 +59,7 @@ class DispatchInstallmentSchedulesCommand extends Command
             }
 
             $today = $nowLocal->toDateString();
+            $todayImmutable = CarbonImmutable::parse($today, $tz);
 
             $rows = DB::table('emprestimo_parcelas as p')
                 ->join('emprestimos as e', 'e.id', '=', 'p.emprestimo_id')
@@ -70,6 +88,19 @@ class DispatchInstallmentSchedulesCommand extends Command
                 ->orderBy('p.vencimento')
                 ->get();
 
+            if ($rows->isEmpty()) {
+                continue;
+            }
+
+            $parcelaIds = $rows->pluck('parcela_id')->filter()->unique()->values();
+            $parcelasById = EmprestimoParcela::with(['emprestimo.cliente', 'emprestimo.parcelas'])
+                ->whereIn('id', $parcelaIds)
+                ->get()
+                ->keyBy('id');
+
+            $pixModel = $automation->user_id ? $pixByUser->get($automation->user_id) : null;
+            $pixData = $this->formatPixData($pixModel);
+
             $accumulatedDelay = 0;
             $minDelay = max(1, (int) $automation->delay_min_sec);
             $maxDelay = max($minDelay, (int) $automation->delay_max_sec);
@@ -88,6 +119,30 @@ class DispatchInstallmentSchedulesCommand extends Command
                     continue;
                 }
 
+                $valorAberto = max(0.0, (float) $row->valor - (float) $row->valor_pago - (float) $row->desconto);
+                $parcela = $parcelasById->get($row->parcela_id);
+                $templateKey = (string) ($automation->template_key ?: 'detalhada');
+
+                if ($parcela && in_array($templateKey, ['detalhada', 'completa', 'default', ''], true)) {
+                    $renderedMessage = SendWhatsAppInstallmentJob::buildOverdueMessage(
+                        $parcela,
+                        $pixData,
+                        $todayImmutable
+                    );
+                } else {
+                    $renderedMessage = $renderer->render($templateKey, [
+                        'cliente_nome' => $row->cliente_nome,
+                        'parcela_numero' => $row->parcela_numero,
+                        'valor' => $valorAberto,
+                        'vencimento' => $dueDate,
+                        'category' => $category,
+                        'dias_atraso' => $diasAtraso,
+                        'pix_key' => $pixData['chave_pix'] !== '' ? $pixData['chave_pix'] : null,
+                        'pix_banco' => $pixData['banco'] !== '' ? $pixData['banco'] : null,
+                        'pix_tipo' => $pixData['tipo'] !== '' ? $pixData['tipo'] : null,
+                    ]);
+                }
+
                 $idempotencyKey = "auto-{$automation->id}-p-{$row->parcela_id}-{$category}-{$today}";
 
                 $log = WhatsappDispatchLog::firstOrCreate(
@@ -99,15 +154,7 @@ class DispatchInstallmentSchedulesCommand extends Command
                         'category' => $category,
                         'status' => 'PENDING',
                         'scheduled_for' => $nowLocal->copy()->addSeconds($accumulatedDelay)->utc(),
-                        'rendered_message' => $renderer->render($automation->template_key, [
-                            'cliente_nome' => $row->cliente_nome,
-                            'parcela_numero' => $row->parcela_numero,
-                            'valor' => max(0, (float) $row->valor - (float) $row->valor_pago - (float) $row->desconto),
-                            'vencimento' => $dueDate,
-                            'category' => $category,
-                            'dias_atraso' => $diasAtraso,
-                            'pix_key' => null,
-                        ]),
+                        'rendered_message' => $renderedMessage,
                     ]
                 );
 
@@ -116,7 +163,7 @@ class DispatchInstallmentSchedulesCommand extends Command
                     $ddi = preg_replace('/\D/', '', (string) ($row->telefone_1_ddi ?: '55'));
                     $fullPhone = str_starts_with($phone, $ddi) ? $phone : "{$ddi}{$phone}";
 
-                    SendWhatsAppInstallmentJob::dispatch($log->id, $fullPhone)
+                    SendWhatsAppInstallmentJob::dispatch($log->id, $fullPhone, (string) $line->session_key)
                         ->delay(now()->addSeconds($accumulatedDelay));
 
                     $accumulatedDelay += random_int($minDelay, $maxDelay);
@@ -125,5 +172,34 @@ class DispatchInstallmentSchedulesCommand extends Command
         }
 
         return self::SUCCESS;
+    }
+
+    /**
+     * @return array{banco: string, tipo: string, chave_pix: string}
+     */
+    private function formatPixData(?UserPixKey $pixModel): array
+    {
+        if (!$pixModel) {
+            return ['banco' => '', 'tipo' => 'CHAVE_ALEATORIA', 'chave_pix' => ''];
+        }
+
+        $banco = trim((string) (
+            $pixModel->getAttribute('banco')
+            ?? $pixModel->getAttribute('instituicao')
+            ?? $pixModel->getAttribute('titular')
+            ?? ''
+        ));
+
+        $tipo = Str::upper(trim((string) (
+            $pixModel->getAttribute('tipo_chave')
+            ?? $pixModel->getAttribute('tipo')
+            ?? 'CHAVE_ALEATORIA'
+        )));
+
+        return [
+            'banco' => $banco,
+            'tipo' => $tipo !== '' ? $tipo : 'CHAVE_ALEATORIA',
+            'chave_pix' => trim((string) $pixModel->chave_pix),
+        ];
     }
 }

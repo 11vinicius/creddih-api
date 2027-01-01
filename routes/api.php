@@ -74,6 +74,8 @@ Route::middleware('auth:api')->group(function () {
     Route::prefix('whatsapp/automacao')->group(function () {
         Route::post('/disparar', [WhatsAppAutomacaoController::class, 'disparar']);
         Route::get('/logs', [WhatsAppAutomacaoController::class, 'logs']);
+        Route::get('/mensagens-enviadas', [WhatsAppAutomacaoController::class, 'mensagensEnviadas']);
+
     });
 });
 

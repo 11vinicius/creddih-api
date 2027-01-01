@@ -344,4 +344,80 @@ class WhatsAppAutomacaoController extends Controller
             ], $today),
         };
     }
+
+    public function mensagensEnviadas(Request $request): JsonResponse
+    {
+        $perPage = min(max((int) $request->input('per_page', 50), 1), 200);
+
+        $query = WhatsappDispatchLog::query()
+            ->where('status', 'SENT')
+            ->latest('sent_at')
+            ->latest('id');
+
+        if ($request->filled('session_key')) {
+            $query->where('session_key', (string) $request->input('session_key'));
+        } elseif ($request->filled('instancia_id')) {
+            $line = WhatsappLine::find((int) $request->input('instancia_id'));
+            if ($line?->session_key) {
+                $query->where('session_key', $line->session_key);
+            }
+        }
+
+        if ($request->filled('cliente_id')) {
+            $clienteId = (int) $request->input('cliente_id');
+            $query->whereHas('installment.emprestimo', fn ($q) => $q->where('cliente_id', $clienteId));
+        }
+
+        if ($request->filled('data_inicio')) {
+            $query->where('sent_at', '>=', $request->input('data_inicio'));
+        }
+
+        if ($request->filled('data_fim')) {
+            $query->where('sent_at', '<=', $request->input('data_fim'));
+        }
+
+        $paginator = $query->paginate($perPage);
+        $rows = collect($paginator->items());
+
+        $parcelaIds = $rows->pluck('installment_id')->filter()->unique()->values();
+        $parcelasById = EmprestimoParcela::with(['emprestimo.cliente'])
+            ->whereIn('id', $parcelaIds)
+            ->get()
+            ->keyBy('id');
+
+        $items = $rows->map(function (WhatsappDispatchLog $log) use ($parcelasById) {
+            $parcela = $parcelasById->get($log->installment_id);
+            $emprestimo = $parcela?->emprestimo;
+            $cliente = $emprestimo?->cliente;
+
+            return [
+                'id' => $log->id,
+                'status' => $log->status,
+                'category' => $log->category,
+                'session_key' => $log->session_key,
+                'sent_at' => $log->sent_at,
+                'created_at' => $log->created_at,
+                'message' => $log->rendered_message,
+                'installment_id' => $log->installment_id,
+                'parcela_numero' => $parcela?->numero,
+                'contrato_id' => $emprestimo?->id,
+                'contrato_codigo' => $emprestimo?->codigo ?? $emprestimo?->numero_contrato,
+                'cliente' => [
+                    'id' => $cliente?->id,
+                    'nome' => $cliente?->nome_completo ?? 'Cliente',
+                    'telefone' => $this->resolveClientePhone($cliente),
+                ],
+            ];
+        })->values();
+
+        return response()->json([
+            'data' => $items,
+            'meta' => [
+                'current_page' => $paginator->currentPage(),
+                'per_page' => $paginator->perPage(),
+                'total' => $paginator->total(),
+                'last_page' => $paginator->lastPage(),
+            ],
+        ]);
+    }
 }
