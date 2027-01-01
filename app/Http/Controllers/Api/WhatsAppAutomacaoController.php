@@ -45,7 +45,7 @@ class WhatsAppAutomacaoController extends Controller
         $automationId = $this->resolveAutomationId($line);
 
         $parcelas = EmprestimoParcela::query()
-            ->with(['emprestimo.cliente'])
+            ->with(['emprestimo.cliente', 'emprestimo.parcelas'])
             ->whereIn('id', $data['parcela_ids'])
             ->whereDate('vencimento', '<=', $today)
             ->whereNotIn('status', ['pago', 'cancelado', 'baixado'])
@@ -59,7 +59,12 @@ class WhatsAppAutomacaoController extends Controller
 
         $pixByUser = UserPixKey::query()
             ->whereIn('user_id', $ownerIds)
-            ->pluck('chave_pix', 'user_id');
+            ->whereNotNull('chave_pix')
+            ->where('chave_pix', '!=', '')
+            ->orderByDesc('id')
+            ->get()
+            ->groupBy('user_id')
+            ->map(fn ($rows) => $rows->first());
 
         $hasAutomationId = Schema::hasColumn('whatsapp_dispatch_logs', 'automation_id');
         $hasScheduledFor = Schema::hasColumn('whatsapp_dispatch_logs', 'scheduled_for');
@@ -75,7 +80,9 @@ class WhatsAppAutomacaoController extends Controller
             $cliente = $parcela->emprestimo?->cliente;
             $phone = $this->resolveClientePhone($cliente);
             $clienteNome = $cliente?->nome_completo ?? 'Cliente';
-            $chavePix = (string) ($cliente?->user_id ? ($pixByUser->get($cliente->user_id) ?? '') : '');
+            $pixModel = $cliente?->user_id ? $pixByUser->get($cliente->user_id) : null;
+            $pixData = $this->buildPixPayload($pixModel);
+            $chavePix = $pixData['chave_pix'];
 
             $category = ($parcela->vencimento && $parcela->vencimento->lt($today))
                 ? 'OVERDUE'
@@ -87,6 +94,7 @@ class WhatsAppAutomacaoController extends Controller
                 clienteNome: $clienteNome,
                 chavePix: $chavePix,
                 today: $today,
+                pixData: $pixData,
             );
 
             $idempotencyKey = Str::limit(
@@ -142,7 +150,7 @@ class WhatsAppAutomacaoController extends Controller
 
             $log = WhatsappDispatchLog::create($payload);
 
-            SendWhatsAppInstallmentJob::dispatch($log->id, $phone);
+            SendWhatsAppInstallmentJob::dispatch($log->id, $phone, (string) $line->session_key);
             $queuedCount++;
 
             $logs[] = [
@@ -260,17 +268,62 @@ class WhatsAppAutomacaoController extends Controller
         return null;
     }
 
+    /**
+     * @return array{banco: string, tipo: string, chave_pix: string}
+     */
+    private function buildPixPayload(?UserPixKey $pixModel): array
+    {
+        if (!$pixModel) {
+            return ['banco' => '', 'tipo' => 'CHAVE_ALEATORIA', 'chave_pix' => ''];
+        }
+
+        $banco = trim((string) (
+            $pixModel->getAttribute('banco')
+            ?? $pixModel->getAttribute('instituicao')
+            ?? $pixModel->getAttribute('titular')
+            ?? ''
+        ));
+
+        $tipo = Str::upper(trim((string) (
+            $pixModel->getAttribute('tipo_chave')
+            ?? $pixModel->getAttribute('tipo')
+            ?? 'CHAVE_ALEATORIA'
+        )));
+
+        return [
+            'banco' => $banco,
+            'tipo' => $tipo !== '' ? $tipo : 'CHAVE_ALEATORIA',
+            'chave_pix' => trim((string) $pixModel->chave_pix),
+        ];
+    }
+
+    /**
+     * @param  array{banco?: string, tipo?: string, chave_pix?: string}  $pixData
+     */
     private function renderMessage(
         string $modelo,
         EmprestimoParcela $parcela,
         string $clienteNome,
         string $chavePix,
         CarbonImmutable $today,
+        array $pixData = [],
     ): string {
         $vencimento = $parcela->vencimento?->format('d/m/Y') ?? '-';
-        $diasAtraso = $parcela->vencimento ? $parcela->vencimento->diffInDays($today) : 0;
-        $valorFormatado = number_format($parcela->saldo_restante, 2, ',', '.');
+        $diasAtraso = ($parcela->vencimento && $parcela->vencimento->lt($today))
+            ? $parcela->vencimento->diffInDays($today)
+            : 0;
+        $valorFormatado = number_format((float) $parcela->saldo_restante, 2, ',', '.');
         $numero = $parcela->numero ?? $parcela->id;
+
+        if ($modelo === 'detalhada') {
+            $payloadPix = [
+                'banco' => trim((string) ($pixData['banco'] ?? '')),
+                'tipo' => trim((string) ($pixData['tipo'] ?? 'CHAVE_ALEATORIA')),
+                'chave_pix' => $chavePix !== '' ? $chavePix : trim((string) ($pixData['chave_pix'] ?? '')),
+            ];
+
+            return SendWhatsAppInstallmentJob::buildOverdueMessage($parcela, $payloadPix, $today);
+        }
 
         return match ($modelo) {
             'resumida' => implode("\n", [
@@ -284,17 +337,11 @@ class WhatsAppAutomacaoController extends Controller
                 "Olá, *{$clienteNome}*! Parcela *#{$numero}* (venc. *{$vencimento}*): *R$ {$valorFormatado}*.",
                 $chavePix !== '' ? "Chave Pix: *{$chavePix}*" : 'Entre em contato para receber a chave Pix.',
             ]),
-            default => implode("\n", [
-                "Olá, *{$clienteNome}*!",
-                '',
-                "Identificamos a parcela *#{$numero}* em atraso/vencimento referente ao seu contrato.",
-                "• Vencimento: *{$vencimento}*",
-                "• Valor em aberto: *R$ {$valorFormatado}*",
-                "• Dias em atraso: *{$diasAtraso}* dia(s)",
-                ...($chavePix !== '' ? ["• Chave Pix: *{$chavePix}*"] : []),
-                '',
-                'Caso já tenha realizado o pagamento, por favor desconsidere esta mensagem.',
-            ]),
+            default => SendWhatsAppInstallmentJob::buildOverdueMessage($parcela, [
+                'banco' => trim((string) ($pixData['banco'] ?? '')),
+                'tipo' => trim((string) ($pixData['tipo'] ?? 'CHAVE_ALEATORIA')),
+                'chave_pix' => $chavePix !== '' ? $chavePix : trim((string) ($pixData['chave_pix'] ?? '')),
+            ], $today),
         };
     }
 }

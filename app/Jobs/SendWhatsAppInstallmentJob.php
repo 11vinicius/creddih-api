@@ -344,11 +344,13 @@ class SendWhatsAppInstallmentJob implements ShouldQueue
         $today ??= CarbonImmutable::today();
         $emprestimo = $parcela->emprestimo;
         $clienteNome = trim((string) ($emprestimo?->cliente?->nome_completo ?? 'Cliente'));
-        $contratoCodigo = (string) (
+        $rawContrato = (string) (
             $emprestimo?->getAttribute('codigo')
             ?? $emprestimo?->getAttribute('numero_contrato')
+            ?? $emprestimo?->getAttribute('numero')
             ?? "#{$parcela->emprestimo_id}"
         );
+        $contratoCodigo = str_starts_with($rawContrato, '#') ? $rawContrato : "#{$rawContrato}";
 
         $parcelasContrato = $emprestimo?->relationLoaded('parcelas')
             ? $emprestimo->parcelas
@@ -361,7 +363,9 @@ class SendWhatsAppInstallmentJob implements ShouldQueue
         $parcelasRestantes = max(0, $totalParcelas - $parcelasPagas);
 
         $vencimento = $parcela->vencimento?->format('d/m/Y') ?? '-';
-        $diasAtraso = $parcela->vencimento ? max(0, $parcela->vencimento->diffInDays($today)) : 0;
+        $diasAtraso = ($parcela->vencimento && $parcela->vencimento->lt($today))
+            ? $parcela->vencimento->diffInDays($today)
+            : 0;
         $numeroParcela = str_pad((string) ($parcela->numero ?? $parcela->id), 2, '0', STR_PAD_LEFT);
 
         $valorOriginal = max(0.0, (float) ($parcela->valor ?? $parcela->saldo_restante));
