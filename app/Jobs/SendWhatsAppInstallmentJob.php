@@ -22,23 +22,31 @@ class SendWhatsAppInstallmentJob implements ShouldQueue
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
     public int $tries = 5;
+    public int $timeout = 120;
 
     public function __construct(
         public readonly int $dispatchLogId,
         public readonly string $phone = '',
+        public readonly string $sessionKey = '',
     ) {
-        $log = WhatsappDispatchLog::find($dispatchLogId);
-        if ($log?->session_key) {
-            $this->onQueue("wa-{$log->session_key}");
+        $resolvedKey = $this->sessionKey !== ''
+            ? $this->sessionKey
+            : (string) (WhatsappDispatchLog::whereKey($dispatchLogId)->value('session_key') ?? '');
+
+        if ($resolvedKey !== '') {
+            $this->onQueue("wa-{$resolvedKey}");
         }
     }
 
     public function middleware(): array
     {
-        $log = WhatsappDispatchLog::find($this->dispatchLogId);
-        $key = $log?->session_key ?? 'default';
+        $key = $this->resolveSessionKey();
 
-        return [(new WithoutOverlapping("wa-send-{$key}"))->releaseAfter(30)];
+        return [
+            (new WithoutOverlapping("wa-send-{$key}"))
+                ->releaseAfter(45)
+                ->expireAfter(180),
+        ];
     }
 
     public function handle(WhatsAppGatewayService $gateway): void
@@ -57,7 +65,8 @@ class SendWhatsAppInstallmentJob implements ShouldQueue
             return;
         }
 
-        $line = WhatsappLine::where('session_key', $log->session_key)->first();
+        $sessionKey = $this->sessionKey ?: (string) $log->session_key;
+        $line = WhatsappLine::with('contact')->where('session_key', $sessionKey)->first();
         if (!$line) {
             $log->forceFill([
                 'status' => 'FAILED',
@@ -66,7 +75,13 @@ class SendWhatsAppInstallmentJob implements ShouldQueue
             return;
         }
 
-        $gateway->syncStatus($line);
+        try {
+            $gateway->syncStatus($line);
+        } catch (\Throwable $e) {
+            $this->handleTransientGatewayError($log, $line, 'Falha ao sincronizar sessão: ' . $e->getMessage(), 120);
+            return;
+        }
+
         $line->refresh();
 
         if ($line->status !== 'connected') {
@@ -75,7 +90,6 @@ class SendWhatsAppInstallmentJob implements ShouldQueue
                 'error' => $line->last_error ?: "Sessão em estado {$line->status}.",
             ])->save();
 
-            $this->attempts = max(0, $this->attempts - 1);
             $this->release(300);
             return;
         }
@@ -83,9 +97,11 @@ class SendWhatsAppInstallmentJob implements ShouldQueue
         $parcelaId = $log->installment_id ?? $log->emprestimo_parcela_id;
         $message = trim((string) $log->rendered_message);
         if ($message === '' && $parcelaId) {
-            $parcela = EmprestimoParcela::with('emprestimo.cliente')->find($parcelaId);
+            $parcela = EmprestimoParcela::with(['emprestimo.cliente', 'emprestimo.parcelas'])->find($parcelaId);
             if ($parcela) {
-                $message = self::buildOverdueMessage($parcela);
+                $ownerId = $parcela->emprestimo?->cliente?->user_id ?? $line->contact?->user_id;
+                $pixData = self::resolveUserPixData($ownerId ? (int) $ownerId : null);
+                $message = self::buildOverdueMessage($parcela, $pixData);
                 $log->forceFill(['rendered_message' => $message])->save();
             }
         }
@@ -98,13 +114,18 @@ class SendWhatsAppInstallmentJob implements ShouldQueue
             return;
         }
 
-        $result = $gateway->sendMessage(
-            $line->session_key,
-            $phone,
-            $message
-        );
+        try {
+            $result = $gateway->sendMessage(
+                $line->session_key,
+                $phone,
+                $message
+            );
+        } catch (\Throwable $e) {
+            $this->handleTransientGatewayError($log, $line, $e->getMessage(), 90);
+            return;
+        }
 
-        if ($result['ok']) {
+        if (!empty($result['ok'])) {
             $log->forceFill([
                 'status' => 'SENT',
                 'sent_at' => now(),
@@ -113,18 +134,20 @@ class SendWhatsAppInstallmentJob implements ShouldQueue
             return;
         }
 
-        if ($result['code'] === 'SESSION_NOT_CONNECTED') {
+        $code = (string) ($result['code'] ?? 'UNKNOWN_ERROR');
+        $errorText = (string) ($result['error'] ?? $code);
+
+        if ($code === 'SESSION_NOT_CONNECTED') {
             $line->forceFill(['status' => 'disconnected'])->save();
             $log->forceFill([
                 'status' => 'WAITING_SESSION',
                 'error' => 'Sessão desconectada durante o envio.',
             ])->save();
-            $this->attempts = max(0, $this->attempts - 1);
             $this->release(300);
             return;
         }
 
-        if ($result['code'] === 'INVALID_WHATSAPP_NUMBER') {
+        if ($code === 'INVALID_WHATSAPP_NUMBER') {
             $log->forceFill([
                 'status' => 'FAILED',
                 'error' => 'Número inválido no WhatsApp.',
@@ -132,12 +155,70 @@ class SendWhatsAppInstallmentJob implements ShouldQueue
             return;
         }
 
+        if ($this->isDetachedFrameOrNavigationError($errorText)) {
+            $this->handleTransientGatewayError($log, $line, $errorText, 90);
+            return;
+        }
+
         $log->forceFill([
             'status' => 'FAILED',
-            'error' => $result['error'] ?? $result['code'],
+            'error' => $errorText,
         ])->save();
 
-        $this->release(60);
+        $this->release($this->backoffSeconds());
+    }
+
+    private function handleTransientGatewayError(
+        WhatsappDispatchLog $log,
+        WhatsappLine $line,
+        string $errorText,
+        int $baseDelay,
+    ): void {
+        $isLastAttempt = $this->attempts() >= $this->tries;
+
+        if ($isLastAttempt) {
+            $line->forceFill(['status' => 'disconnected'])->save();
+            $log->forceFill([
+                'status' => 'FAILED',
+                'error' => Str::limit($errorText, 500),
+            ])->save();
+            return;
+        }
+
+        $log->forceFill([
+            'status' => 'WAITING_SESSION',
+            'error' => Str::limit("Sessão instável/frame destacado: {$errorText}", 500),
+        ])->save();
+
+        $this->release($this->backoffSeconds($baseDelay));
+    }
+
+    private function backoffSeconds(int $base = 60): int
+    {
+        $attempt = max(1, $this->attempts());
+        return min(600, $base * $attempt);
+    }
+
+    private function isDetachedFrameOrNavigationError(string $error): bool
+    {
+        $needle = Str::lower($error);
+
+        return str_contains($needle, 'detached frame')
+            || str_contains($needle, 'target closed')
+            || str_contains($needle, 'execution context was destroyed')
+            || str_contains($needle, 'frame was detached')
+            || str_contains($needle, 'session closed');
+    }
+
+    private function resolveSessionKey(): string
+    {
+        if ($this->sessionKey !== '') {
+            return $this->sessionKey;
+        }
+
+        $key = (string) (WhatsappDispatchLog::whereKey($this->dispatchLogId)->value('session_key') ?? '');
+
+        return $key !== '' ? $key : 'default';
     }
 
     /**
@@ -148,7 +229,14 @@ class SendWhatsAppInstallmentJob implements ShouldQueue
     public static function dispatchOverdueInstallments(?int $userId = null, bool $dryRun = false): array
     {
         $today = CarbonImmutable::today();
-        $pixByUser = UserPixKey::query()->pluck('chave_pix', 'user_id');
+
+        $pixByUser = UserPixKey::query()
+            ->whereNotNull('chave_pix')
+            ->where('chave_pix', '!=', '')
+            ->orderByDesc('id')
+            ->get()
+            ->groupBy('user_id')
+            ->map(fn ($rows) => $rows->first());
 
         $linesByUser = WhatsappLine::query()
             ->where('status', 'connected')
@@ -158,7 +246,7 @@ class SendWhatsAppInstallmentJob implements ShouldQueue
             ->groupBy(fn (WhatsappLine $line) => $line->contact?->user_id);
 
         $query = EmprestimoParcela::query()
-            ->with(['emprestimo.cliente'])
+            ->with(['emprestimo.cliente', 'emprestimo.parcelas'])
             ->whereDate('vencimento', '<', $today)
             ->whereNotIn('status', ['pago', 'cancelado', 'baixado'])
             ->orderBy('vencimento');
@@ -194,8 +282,10 @@ class SendWhatsAppInstallmentJob implements ShouldQueue
                 continue;
             }
 
-            $chavePix = (string) ($ownerId ? ($pixByUser->get($ownerId) ?? '') : '');
-            $message = self::buildOverdueMessage($parcela, $chavePix, $today);
+            /** @var UserPixKey|null $pixModel */
+            $pixModel = $ownerId ? $pixByUser->get($ownerId) : null;
+            $pixData = self::formatPixData($pixModel);
+            $message = self::buildOverdueMessage($parcela, $pixData, $today);
             $mora = self::resolveMoraAmount($parcela, $today);
 
             if ($dryRun) {
@@ -205,6 +295,7 @@ class SendWhatsAppInstallmentJob implements ShouldQueue
                     'phone' => $phone,
                     'session_key' => $line->session_key,
                     'mora' => $mora,
+                    'chave_pix' => $pixData['chave_pix'] !== '' ? $pixData['chave_pix'] : null,
                     'message' => $message,
                 ];
                 continue;
@@ -226,7 +317,7 @@ class SendWhatsAppInstallmentJob implements ShouldQueue
                 'scheduled_for' => now(),
             ]);
 
-            self::dispatch($log->id, $phone);
+            self::dispatch($log->id, $phone, (string) $line->session_key);
 
             $queued[] = [
                 'dispatch_log_id' => $log->id,
@@ -235,49 +326,170 @@ class SendWhatsAppInstallmentJob implements ShouldQueue
                 'phone' => $phone,
                 'session_key' => $line->session_key,
                 'mora' => $mora,
+                'chave_pix' => $pixData['chave_pix'] !== '' ? $pixData['chave_pix'] : null,
             ];
         }
 
         return ['queued' => $queued, 'skipped' => $skipped];
     }
 
+    /**
+     * @param  string|array{banco?: string, tipo?: string, chave_pix?: string}  $pix
+     */
     public static function buildOverdueMessage(
         EmprestimoParcela $parcela,
-        string $chavePix = '',
+        string|array $pix = '',
         ?CarbonImmutable $today = null,
     ): string {
         $today ??= CarbonImmutable::today();
-        $clienteNome = $parcela->emprestimo?->cliente?->nome_completo ?? 'Cliente';
+        $emprestimo = $parcela->emprestimo;
+        $clienteNome = trim((string) ($emprestimo?->cliente?->nome_completo ?? 'Cliente'));
+        $contratoCodigo = (string) (
+            $emprestimo?->getAttribute('codigo')
+            ?? $emprestimo?->getAttribute('numero_contrato')
+            ?? "#{$parcela->emprestimo_id}"
+        );
+
+        $parcelasContrato = $emprestimo?->relationLoaded('parcelas')
+            ? $emprestimo->parcelas
+            : collect([$parcela]);
+
+        $totalParcelas = max(1, $parcelasContrato->count());
+        $parcelasPagas = $parcelasContrato->filter(
+            fn (EmprestimoParcela $p) => in_array(Str::lower((string) $p->status), ['pago', 'baixado'], true)
+        )->count();
+        $parcelasRestantes = max(0, $totalParcelas - $parcelasPagas);
+
         $vencimento = $parcela->vencimento?->format('d/m/Y') ?? '-';
-        $diasAtraso = $parcela->vencimento ? $parcela->vencimento->diffInDays($today) : 0;
+        $diasAtraso = $parcela->vencimento ? max(0, $parcela->vencimento->diffInDays($today)) : 0;
+        $numeroParcela = str_pad((string) ($parcela->numero ?? $parcela->id), 2, '0', STR_PAD_LEFT);
 
-        $saldoRestante = (float) $parcela->saldo_restante;
+        $valorOriginal = max(0.0, (float) ($parcela->valor ?? $parcela->saldo_restante));
+        $multa = self::resolveMultaAmount($parcela);
         $mora = self::resolveMoraAmount($parcela, $today);
-        $totalAtualizado = $saldoRestante + $mora;
+        $totalJuros = $multa + $mora;
+        $totalPagar = max((float) $parcela->saldo_restante, $valorOriginal) + $totalJuros;
 
-        $valorFormatado = number_format($saldoRestante, 2, ',', '.');
-        $moraFormatada = number_format($mora, 2, ',', '.');
-        $totalFormatado = number_format($totalAtualizado, 2, ',', '.');
+        $pixData = is_array($pix)
+            ? [
+                'banco' => trim((string) ($pix['banco'] ?? '')),
+                'tipo' => trim((string) ($pix['tipo'] ?? 'CHAVE_ALEATORIA')),
+                'chave_pix' => trim((string) ($pix['chave_pix'] ?? '')),
+            ]
+            : [
+                'banco' => '',
+                'tipo' => 'CHAVE_ALEATORIA',
+                'chave_pix' => trim($pix),
+            ];
 
         $linhas = [
-            "Olá, *{$clienteNome}*!",
+            "Olá *{$clienteNome}*! 👋",
             '',
-            "Identificamos a parcela *#{$parcela->numero}* em atraso referente ao seu contrato.",
-            "• Vencimento: *{$vencimento}*",
-            "• Valor em aberto: *R$ {$valorFormatado}*",
-            "• Mora: *R$ {$moraFormatada}*",
-            "• Total atualizado: *R$ {$totalFormatado}*",
-            "• Dias em atraso: *{$diasAtraso}* dia(s)",
         ];
 
-        if (trim($chavePix) !== '') {
-            $linhas[] = "• Chave Pix: *{$chavePix}*";
+        if ($pixData['chave_pix'] !== '') {
+            $linhas[] = '💳 *Chave PIX para pagamento*';
+            if ($pixData['banco'] !== '') {
+                $linhas[] = "Banco: {$pixData['banco']}";
+            }
+            $tipoLabel = $pixData['tipo'] !== '' ? $pixData['tipo'] : 'CHAVE_PIX';
+            $linhas[] = "*{$tipoLabel}:* {$pixData['chave_pix']}";
+            $linhas[] = '';
         }
 
-        $linhas[] = '';
-        $linhas[] = 'Caso já tenha realizado o pagamento, por favor desconsidere esta mensagem.';
+        $linhas = [
+            ...$linhas,
+            "📄 *CONTRATO:* {$contratoCodigo}",
+            '💰 *TOTAL A PAGAR AGORA: ' . self::formatBrl($totalPagar) . '*',
+            '',
+            '📊 *SITUAÇÃO DAS PARCELAS*',
+            "├ Parcelas pagas: *{$parcelasPagas}/{$totalParcelas}*",
+            "└ Parcelas restantes: *{$parcelasRestantes}*",
+            '',
+            '🚨 *PARCELAS EM ATRASO (1)*',
+            '━━━━━━━━━━━━━━━━━━━━━',
+            "🔴 *#{$numeroParcela}* | {$vencimento}",
+            "   ⏰ {$diasAtraso} dia(s) de atraso",
+            '   ┌─ Valor Original: ' . self::formatBrl($valorOriginal),
+            '   ├─ ➕ Multa: ' . self::formatBrl($multa),
+            '   ├─ ➕ Mora: ' . self::formatBrl($mora),
+            '   ├─ 💵 Total Juros: ' . self::formatBrl($totalJuros),
+            '   └─ 💰 *TOTAL A PAGAR: ' . self::formatBrl($totalPagar) . '*',
+            '',
+            '💵 *Subtotal atrasado: ' . self::formatBrl($totalPagar) . '*',
+            '💵 *Total de juros: ' . self::formatBrl($totalJuros) . '*',
+            '',
+            '💰 *TOTAL A PAGAR AGORA: ' . self::formatBrl($totalPagar) . '*',
+            '',
+            'Qualquer dúvida, estamos à disposição! 😊',
+        ];
 
         return implode("\n", $linhas);
+    }
+
+    /**
+     * @return array{banco: string, tipo: string, chave_pix: string}
+     */
+    private static function resolveUserPixData(?int $userId): array
+    {
+        if (!$userId) {
+            return ['banco' => '', 'tipo' => 'CHAVE_ALEATORIA', 'chave_pix' => ''];
+        }
+
+        $pixModel = UserPixKey::query()
+            ->where('user_id', $userId)
+            ->whereNotNull('chave_pix')
+            ->where('chave_pix', '!=', '')
+            ->orderByDesc('id')
+            ->first();
+
+        return self::formatPixData($pixModel);
+    }
+
+    /**
+     * @return array{banco: string, tipo: string, chave_pix: string}
+     */
+    private static function formatPixData(?UserPixKey $pixModel): array
+    {
+        if (!$pixModel) {
+            return ['banco' => '', 'tipo' => 'CHAVE_ALEATORIA', 'chave_pix' => ''];
+        }
+
+        $banco = trim((string) (
+            $pixModel->getAttribute('banco')
+            ?? $pixModel->getAttribute('instituicao')
+            ?? $pixModel->getAttribute('titular')
+            ?? ''
+        ));
+
+        $tipo = Str::upper(trim((string) (
+            $pixModel->getAttribute('tipo_chave')
+            ?? $pixModel->getAttribute('tipo')
+            ?? 'CHAVE_ALEATORIA'
+        )));
+
+        return [
+            'banco' => $banco,
+            'tipo' => $tipo !== '' ? $tipo : 'CHAVE_ALEATORIA',
+            'chave_pix' => trim((string) $pixModel->chave_pix),
+        ];
+    }
+
+    private static function formatBrl(float $value): string
+    {
+        return number_format(max(0.0, $value), 2, ',', '.');
+    }
+
+    private static function resolveMultaAmount(EmprestimoParcela $parcela): float
+    {
+        foreach (['multa', 'valor_multa'] as $attr) {
+            $raw = $parcela->getAttribute($attr);
+            if ($raw !== null && $raw !== '') {
+                return max(0.0, (float) $raw);
+            }
+        }
+
+        return 0.0;
     }
 
     private static function resolveMoraAmount(EmprestimoParcela $parcela, CarbonImmutable $today): float
