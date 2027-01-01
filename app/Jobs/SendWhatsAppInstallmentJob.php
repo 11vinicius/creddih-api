@@ -15,6 +15,7 @@ use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Str;
 
 class SendWhatsAppInstallmentJob implements ShouldQueue
 {
@@ -79,9 +80,10 @@ class SendWhatsAppInstallmentJob implements ShouldQueue
             return;
         }
 
+        $parcelaId = $log->installment_id ?? $log->emprestimo_parcela_id;
         $message = trim((string) $log->rendered_message);
-        if ($message === '' && $log->emprestimo_parcela_id) {
-            $parcela = EmprestimoParcela::with('emprestimo.cliente')->find($log->emprestimo_parcela_id);
+        if ($message === '' && $parcelaId) {
+            $parcela = EmprestimoParcela::with('emprestimo.cliente')->find($parcelaId);
             if ($parcela) {
                 $message = self::buildOverdueMessage($parcela);
                 $log->forceFill(['rendered_message' => $message])->save();
@@ -193,7 +195,8 @@ class SendWhatsAppInstallmentJob implements ShouldQueue
             }
 
             $chavePix = (string) ($ownerId ? ($pixByUser->get($ownerId) ?? '') : '');
-            $message = self::buildOverdueMessage($parcela, $chavePix);
+            $message = self::buildOverdueMessage($parcela, $chavePix, $today);
+            $mora = self::resolveMoraAmount($parcela, $today);
 
             if ($dryRun) {
                 $queued[] = [
@@ -201,18 +204,26 @@ class SendWhatsAppInstallmentJob implements ShouldQueue
                     'cliente' => $cliente?->nome_completo ?? 'Cliente',
                     'phone' => $phone,
                     'session_key' => $line->session_key,
+                    'mora' => $mora,
                     'message' => $message,
                 ];
                 continue;
             }
 
+            $idempotencyKey = Str::limit(
+                "dispatch:{$line->session_key}:{$parcela->id}:OVERDUE:" . now()->format('YmdHis') . ':' . Str::lower(Str::random(6)),
+                120,
+                ''
+            );
+
             $log = WhatsappDispatchLog::create([
-                'whatsapp_line_id' => $line->id,
+                'installment_id' => $parcela->id,
                 'session_key' => $line->session_key,
-                'emprestimo_parcela_id' => $parcela->id,
-                'phone' => $phone,
+                'category' => 'OVERDUE',
+                'idempotency_key' => $idempotencyKey,
                 'rendered_message' => $message,
-                'status' => 'QUEUED',
+                'status' => 'PENDING',
+                'scheduled_for' => now(),
             ]);
 
             self::dispatch($log->id, $phone);
@@ -223,19 +234,30 @@ class SendWhatsAppInstallmentJob implements ShouldQueue
                 'cliente' => $cliente?->nome_completo ?? 'Cliente',
                 'phone' => $phone,
                 'session_key' => $line->session_key,
+                'mora' => $mora,
             ];
         }
 
         return ['queued' => $queued, 'skipped' => $skipped];
     }
 
-    public static function buildOverdueMessage(EmprestimoParcela $parcela, string $chavePix = ''): string
-    {
-        $today = CarbonImmutable::today();
+    public static function buildOverdueMessage(
+        EmprestimoParcela $parcela,
+        string $chavePix = '',
+        ?CarbonImmutable $today = null,
+    ): string {
+        $today ??= CarbonImmutable::today();
         $clienteNome = $parcela->emprestimo?->cliente?->nome_completo ?? 'Cliente';
         $vencimento = $parcela->vencimento?->format('d/m/Y') ?? '-';
         $diasAtraso = $parcela->vencimento ? $parcela->vencimento->diffInDays($today) : 0;
-        $valorFormatado = number_format($parcela->saldo_restante, 2, ',', '.');
+
+        $saldoRestante = (float) $parcela->saldo_restante;
+        $mora = self::resolveMoraAmount($parcela, $today);
+        $totalAtualizado = $saldoRestante + $mora;
+
+        $valorFormatado = number_format($saldoRestante, 2, ',', '.');
+        $moraFormatada = number_format($mora, 2, ',', '.');
+        $totalFormatado = number_format($totalAtualizado, 2, ',', '.');
 
         $linhas = [
             "Olá, *{$clienteNome}*!",
@@ -243,6 +265,8 @@ class SendWhatsAppInstallmentJob implements ShouldQueue
             "Identificamos a parcela *#{$parcela->numero}* em atraso referente ao seu contrato.",
             "• Vencimento: *{$vencimento}*",
             "• Valor em aberto: *R$ {$valorFormatado}*",
+            "• Mora: *R$ {$moraFormatada}*",
+            "• Total atualizado: *R$ {$totalFormatado}*",
             "• Dias em atraso: *{$diasAtraso}* dia(s)",
         ];
 
@@ -254,6 +278,18 @@ class SendWhatsAppInstallmentJob implements ShouldQueue
         $linhas[] = 'Caso já tenha realizado o pagamento, por favor desconsidere esta mensagem.';
 
         return implode("\n", $linhas);
+    }
+
+    private static function resolveMoraAmount(EmprestimoParcela $parcela, CarbonImmutable $today): float
+    {
+        foreach (['mora', 'valor_mora', 'juros_mora', 'encargos_mora'] as $attr) {
+            $raw = $parcela->getAttribute($attr);
+            if ($raw !== null && $raw !== '') {
+                return max(0.0, (float) $raw);
+            }
+        }
+
+        return 0.0;
     }
 
     private static function resolveClientePhone(?Cliente $cliente): ?string
